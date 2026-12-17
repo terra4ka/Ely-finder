@@ -11,6 +11,7 @@ import net.minecraft.network.chat.Component;
 
 public class ElytraMenuScreen extends Screen {
     private EditBox seedBox;
+    private EditBox beamDistanceBox;
     private String statusMessage = "";
 
     public ElytraMenuScreen() {
@@ -42,6 +43,33 @@ public class ElytraMenuScreen extends Screen {
             cfg.setSeedForCurrentWorld(parsed);
             EndCityFinder.forceRefresh();
             statusMessage = "Saved seed: " + parsed;
+        }).bounds(cx + 45, y, 75, 20).build());
+
+        y += 30;
+        this.beamDistanceBox = new EditBox(
+                this.font, cx - 100, y, 140, 20, Component.literal("Beam distance")
+        );
+        this.beamDistanceBox.setValue(String.valueOf(cfg.maxDistance));
+        this.addRenderableWidget(this.beamDistanceBox);
+
+        this.addRenderableWidget(Button.builder(Component.literal("Save"), btn -> {
+            String raw = beamDistanceBox.getValue().trim();
+            final int distance;
+            try {
+                distance = Integer.parseInt(raw);
+            } catch (NumberFormatException e) {
+                statusMessage = "Enter a whole-number distance from 1 to 10000.";
+                return;
+            }
+
+            if (distance < 1 || distance > 10000) {
+                statusMessage = "Distance must be between 1 and 10000 blocks.";
+                return;
+            }
+
+            cfg.maxDistance = distance;
+            cfg.save();
+            statusMessage = "Beam distance set to " + distance + " blocks.";
         }).bounds(cx + 45, y, 75, 20).build());
 
         y += 30;
@@ -117,6 +145,8 @@ public class ElytraMenuScreen extends Screen {
         graphics.fill(0, 0, this.width, this.height, 0xC0101010);
         super.render(graphics, mouseX, mouseY, partialTick);
         graphics.drawCenteredString(this.font, this.title, this.width / 2, 18, 0xFFFFFFFF);
+        graphics.drawString(this.font, "World Seed", this.width / 2 - 100, 28, 0xFFFFFFFF);
+        graphics.drawString(this.font, "Beam Distance (blocks)", this.width / 2 - 100, 58, 0xFFFFFFFF);
         if (!statusMessage.isEmpty()) {
             graphics.drawCenteredString(this.font, statusMessage, this.width / 2, this.height - 24, 0xFF55FF55);
         }
