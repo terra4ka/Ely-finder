@@ -22,6 +22,7 @@ import net.minecraft.world.level.levelgen.structure.Structure;
 import net.minecraft.world.level.levelgen.structure.StructureSet;
 import net.minecraft.world.level.levelgen.structure.StructureStart;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplateManager;
+import net.minecraft.util.datafix.DataFixers;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.levelgen.structure.placement.RandomSpreadStructurePlacement;
 
@@ -386,7 +387,7 @@ public final class EndCityFinder {
             StructureTemplateManager templateManager = new StructureTemplateManager(
                     mc.getResourceManager(),
                     null,
-                    mc.getDataFixer(),
+                    DataFixers.getDataFixer(),
                     registries.lookupOrThrow(Registries.BLOCK)
             );
 
