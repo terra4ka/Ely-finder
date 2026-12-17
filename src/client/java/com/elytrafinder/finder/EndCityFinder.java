@@ -161,19 +161,38 @@ public final class EndCityFinder {
                 LevelChunk chunk = mc.level.getChunkSource().getChunkNow(centerChunkX + dx, centerChunkZ + dz);
                 if (chunk == null) continue;
 
-                StructureStart start = chunk.getStartForStructure(structure);
-                if (start == null || !start.isValid()) continue;
+                // A structure start is stored in its origin chunk. Neighboring chunks
+                // store references to that origin, so inspect both to detect a city even
+                // when the player is standing far from the origin chunk.
+                addLoadedStart(mc, chunk.getStartForStructure(structure), playerPos, radiusSquared);
 
-                BoundingBox box = start.getBoundingBox();
-                BlockPos center = box.getCenter();
-                long xDistance = (long) center.getX() - playerPos.getX();
-                long zDistance = (long) center.getZ() - playerPos.getZ();
-                if (xDistance * xDistance + zDistance * zDistance > radiusSquared) continue;
+                for (long reference : chunk.getReferencesForStructure(structure)) {
+                    int startChunkX = ChunkPos.getX(reference);
+                    int startChunkZ = ChunkPos.getZ(reference);
+                    LevelChunk startChunk = mc.level.getChunkSource().getChunkNow(startChunkX, startChunkZ);
+                    if (startChunk == null) continue;
 
-                ChunkPos startChunk = start.getChunkPos();
-                addWaypoint(startChunk.x, startChunk.z, center.getX(), center.getY(), center.getZ());
+                    addLoadedStart(
+                            mc, startChunk.getStartForStructure(structure), playerPos, radiusSquared
+                    );
+                }
             }
         }
+    }
+
+    private static void addLoadedStart(
+            Minecraft mc, StructureStart start, BlockPos playerPos, long radiusSquared
+    ) {
+        if (start == null || !start.isValid()) return;
+
+        BoundingBox box = start.getBoundingBox();
+        BlockPos center = box.getCenter();
+        long xDistance = (long) center.getX() - playerPos.getX();
+        long zDistance = (long) center.getZ() - playerPos.getZ();
+        if (xDistance * xDistance + zDistance * zDistance > radiusSquared) return;
+
+        ChunkPos startChunk = start.getChunkPos();
+        addWaypoint(startChunk.x, startChunk.z, center.getX(), center.getY(), center.getZ());
     }
 
     private static void startScan(
@@ -226,8 +245,11 @@ public final class EndCityFinder {
             int regionX = Math.floorDiv(scanCenterChunkX, spacing) + offset[0];
             int regionZ = Math.floorDiv(scanCenterChunkZ, spacing) + offset[1];
 
+            // getPotentialStructureChunk accepts chunk coordinates and performs
+            // floorDiv(chunk, spacing) internally. Passing region indices directly
+            // would divide the coordinates a second time and generate false locations.
             ChunkPos candidate = cachedWorldgen.placement()
-                    .getPotentialStructureChunk(scanSeed, regionX, regionZ);
+                    .getPotentialStructureChunk(scanSeed, regionX * spacing, regionZ * spacing);
 
             int candidateBlockX = (candidate.x << 4) + 8;
             int candidateBlockZ = (candidate.z << 4) + 8;
