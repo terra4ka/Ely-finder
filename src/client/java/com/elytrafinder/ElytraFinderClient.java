@@ -3,7 +3,6 @@ package com.elytrafinder;
 import com.elytrafinder.config.ElytraConfig;
 import com.elytrafinder.finder.EndCityFinder;
 import com.elytrafinder.render.BeamRenderer;
-import com.elytrafinder.render.WaypointHudRenderer;
 import com.elytrafinder.ui.ElytraMenuScreen;
 import com.mojang.blaze3d.platform.InputConstants;
 import net.fabricmc.api.ClientModInitializer;
@@ -13,11 +12,16 @@ import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements;
 import net.fabricmc.fabric.api.client.rendering.v1.world.WorldRenderEvents;
 import net.minecraft.client.KeyMapping;
+import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import org.lwjgl.glfw.GLFW;
 
 public class ElytraFinderClient implements ClientModInitializer {
+    private static final KeyMapping.Category CATEGORY = KeyMapping.Category.register(
+            Identifier.fromNamespaceAndPath("elytrafinder", "main")
+    );
+
     private static KeyMapping openMenuKey;
     private static KeyMapping markCheckedKey;
 
@@ -27,14 +31,14 @@ public class ElytraFinderClient implements ClientModInitializer {
                 "key.elytrafinder.menu",
                 InputConstants.Type.KEYSYM,
                 GLFW.GLFW_KEY_K,
-                "category.elytrafinder"
+                CATEGORY
         ));
 
         markCheckedKey = KeyBindingHelper.registerKeyBinding(new KeyMapping(
                 "key.elytrafinder.mark_checked",
                 InputConstants.Type.KEYSYM,
                 GLFW.GLFW_KEY_J,
-                "category.elytrafinder"
+                CATEGORY
         ));
 
         ClientTickEvents.END_CLIENT_TICK.register(mc -> {
@@ -58,16 +62,21 @@ public class ElytraFinderClient implements ClientModInitializer {
             }
         });
 
-        WorldRenderEvents.AFTER_TRANSLUCENT.register(ctx -> {
-            WaypointHudRenderer.LAST_MODEL_VIEW.set(ctx.positionMatrix());
-            WaypointHudRenderer.LAST_PROJECTION.set(ctx.projectionMatrix());
-            BeamRenderer.renderBeams(ctx.matrixStack(), ctx.consumers(), ctx.camera());
+        WorldRenderEvents.END_MAIN.register(ctx -> {
+            Minecraft mc = Minecraft.getInstance();
+            if (mc.level != null && mc.player != null) {
+                BeamRenderer.renderBeams(
+                        ctx.matrices(),
+                        ctx.consumers(),
+                        mc.gameRenderer.getMainCamera()
+                );
+            }
         });
 
         HudElementRegistry.attachElementAfter(
                 VanillaHudElements.CROSSHAIR,
-                ResourceLocation.fromNamespaceAndPath("elytrafinder", "waypoints"),
-                WaypointHudRenderer::renderHud
+                Identifier.fromNamespaceAndPath("elytrafinder", "waypoints"),
+                com.elytrafinder.render.WaypointHudRenderer::renderHud
         );
     }
 }
