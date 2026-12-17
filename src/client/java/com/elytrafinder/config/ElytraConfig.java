@@ -20,8 +20,8 @@ public class ElytraConfig {
     public boolean showIcons = true;
     public boolean distanceFade = true;
     public boolean onlyShips = true;
-    public int maxDistance = 3000;
-    public int searchRadiusChunks = 160;
+    public int maxDistance = 10000;
+    public int searchRadiusBlocks = 10000;
     public float beamAlpha = 0.45f;
     public int waypointColor = 0xFFAA55FF;
 
