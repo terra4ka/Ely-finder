@@ -21,6 +21,7 @@ import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.structure.Structure;
 import net.minecraft.world.level.levelgen.structure.StructureSet;
 import net.minecraft.world.level.levelgen.structure.StructureStart;
+import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplateManager;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.levelgen.structure.placement.RandomSpreadStructurePlacement;
 
@@ -64,6 +65,8 @@ public final class EndCityFinder {
     private static int scanRingIndex;
     private static int scannedRegions;
     private static boolean scanComplete;
+    private static int scanTotalRegions;
+    private static String scanError = "";
     private static int loadedChunkScanTicker;
 
     private record EndCityWorldgen(
@@ -72,8 +75,10 @@ public final class EndCityFinder {
             TheEndBiomeSource biomeSource,
             NoiseBasedChunkGenerator generator,
             RandomState randomState,
+            Holder<Structure> structureHolder,
             Structure structure,
             RandomSpreadStructurePlacement placement,
+            StructureTemplateManager templateManager,
             LevelHeightAccessor heightAccessor
     ) {}
 
@@ -81,6 +86,27 @@ public final class EndCityFinder {
 
     public static List<CityWaypoint> getWaypoints() {
         return CACHED_WAYPOINTS;
+    }
+
+    public static String getScanStatus() {
+        ElytraConfig cfg = ElytraConfig.get();
+        if (!scanError.isEmpty()) return "Scan error: " + scanError;
+        if (!cfg.enabled) return "ElytraFinder disabled";
+        if (scanInitialized && scanComplete) {
+            return "Scan complete | " + CACHED_WAYPOINTS.size() + " cities";
+        }
+        if (scanInitialized) {
+            int percent = scanTotalRegions <= 0 ? 0
+                    : Math.min(100, (int) ((long) scannedRegions * 100L / scanTotalRegions));
+            return "Scanning End Cities: " + percent + "% | " + CACHED_WAYPOINTS.size()
+                    + " found | " + scannedRegions + "/" + scanTotalRegions + " regions";
+        }
+        if (Minecraft.getInstance().level != null
+                && Minecraft.getInstance().level.dimension() == Level.END
+                && cfg.getSeedForCurrentWorld() == null) {
+            return "Enter the world seed in K menu for long-range scanning";
+        }
+        return "Waiting for End scan";
     }
 
     public static void forceRefresh() {
@@ -211,10 +237,12 @@ public final class EndCityFinder {
         scanRingIndex = 0;
         scannedRegions = 0;
         scanComplete = false;
+        scanError = "";
         scanInitialized = true;
 
         cachedWorldgen = getWorldgen(mc, seed);
         if (cachedWorldgen == null) {
+            scanError = "Could not initialize End world generation";
             scanComplete = true;
             return;
         }
@@ -222,6 +250,7 @@ public final class EndCityFinder {
         int radiusChunks = (radiusBlocks + 15) / 16;
         scanRegionRadius = (radiusChunks + cachedWorldgen.placement().spacing() - 1)
                 / cachedWorldgen.placement().spacing() + 2;
+        scanTotalRegions = (scanRegionRadius * 2 + 1) * (scanRegionRadius * 2 + 1);
     }
 
     private static void processScanBatch(Minecraft mc, ElytraConfig cfg) {
@@ -258,10 +287,16 @@ public final class EndCityFinder {
             if (dx * dx + dz * dz > radiusSquared) continue;
             if (cfg.isChecked(candidate.x, candidate.z)) continue;
 
-            BlockPos start = findValidCityStart(cachedWorldgen, candidate);
-            if (start == null) continue;
+            try {
+                StructureStart start = findValidCityStart(cachedWorldgen, candidate);
+                if (start == null || !start.isValid()) continue;
 
-            addWaypoint(candidate.x, candidate.z, start.getX(), start.getY(), start.getZ());
+                BoundingBox box = start.getBoundingBox();
+                BlockPos center = box.getCenter();
+                addWaypoint(candidate.x, candidate.z, center.getX(), center.getY(), center.getZ());
+            } catch (RuntimeException exception) {
+                scanError = "Candidate check failed: " + exception.getClass().getSimpleName();
+            }
         }
     }
 
@@ -297,30 +332,25 @@ public final class EndCityFinder {
     }
 
     /**
-     * Mirrors the vanilla End City placement checks that can be evaluated without
-     * a server-side StructureTemplateManager: the candidate chunk must pass the
-     * End City biome predicate and its WORLD_SURFACE_WG height query.
-     *
-     * The old code passed a null StructureTemplateManager into GenerationContext.
-     * EndCityStructure uses that manager while assembling its template pieces, so
-     * this was not a valid way to test a candidate and could fail during scanning.
+     * Use vanilla's full structure generation path. This validates the End City
+     * terrain rules and assembles its real template pieces instead of treating
+     * every biome/height-eligible candidate as a city.
      */
-    private static BlockPos findValidCityStart(EndCityWorldgen worldgen, ChunkPos chunkPos) {
-        int x = chunkPos.getMiddleBlockX();
-        int z = chunkPos.getMiddleBlockZ();
-
-        Holder<Biome> biome = worldgen.biomeSource().getNoiseBiome(
-                x >> 2, 0, z >> 2, worldgen.randomState().sampler()
+    private static StructureStart findValidCityStart(EndCityWorldgen worldgen, ChunkPos chunkPos) {
+        return worldgen.structure().generate(
+                worldgen.structureHolder(),
+                Level.END,
+                worldgen.registries(),
+                worldgen.generator(),
+                worldgen.biomeSource(),
+                worldgen.randomState(),
+                worldgen.templateManager(),
+                worldgen.seed(),
+                chunkPos,
+                0,
+                worldgen.heightAccessor(),
+                biome -> worldgen.structure().biomes().contains(biome)
         );
-        if (!worldgen.structure().biomes().contains(biome)) {
-            return null;
-        }
-
-        int y = worldgen.generator().getBaseHeight(
-                x, z, Heightmap.Types.WORLD_SURFACE_WG,
-                worldgen.heightAccessor(), worldgen.randomState()
-        );
-        return new BlockPos(x, y, z);
     }
 
     private static EndCityWorldgen getWorldgen(Minecraft mc, long seed) {
@@ -348,10 +378,17 @@ public final class EndCityFinder {
 
             NoiseBasedChunkGenerator generator = new NoiseBasedChunkGenerator(biomeSource, settings);
 
-            Structure structure = registries
+            Holder<Structure> structureHolder = registries
                     .lookupOrThrow(Registries.STRUCTURE)
-                    .getOrThrow(END_CITY_KEY)
-                    .value();
+                    .getOrThrow(END_CITY_KEY);
+            Structure structure = structureHolder.value();
+
+            StructureTemplateManager templateManager = new StructureTemplateManager(
+                    mc.getResourceManager(),
+                    null,
+                    mc.getDataFixer(),
+                    registries.lookupOrThrow(Registries.BLOCK)
+            );
 
             StructureSet structureSet = registries
                     .lookupOrThrow(Registries.STRUCTURE_SET)
@@ -369,7 +406,7 @@ public final class EndCityFinder {
             cachedRegistryAccess = registries;
             cachedWorldgen = new EndCityWorldgen(
                     seed, registries, biomeSource, generator, randomState,
-                    structure, placement, heightAccessor
+                    structureHolder, structure, placement, templateManager, heightAccessor
             );
             return cachedWorldgen;
         } catch (RuntimeException exception) {
@@ -388,6 +425,8 @@ public final class EndCityFinder {
     private static void resetScan() {
         scanInitialized = false;
         scanComplete = false;
+        scanError = "";
+        scanTotalRegions = 0;
         scanRing = 0;
         scanRingIndex = 0;
         scannedRegions = 0;
