@@ -7,7 +7,8 @@ import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.MultiBufferSource;
-import net.minecraft.client.renderer.RenderType;
+import net.minecraft.client.renderer.rendertype.RenderType;
+import net.minecraft.client.renderer.rendertype.RenderTypes;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
 
@@ -20,10 +21,10 @@ public class BeamRenderer {
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null || EndCityFinder.getWaypoints().isEmpty()) return;
 
-        Vec3 camPos = camera.getPosition();
+        Vec3 camPos = camera.position();
         EndCityFinder.CityWaypoint nearest = EndCityFinder.getNearest(mc);
 
-        VertexConsumer consumer = buffers.getBuffer(RenderType.debugQuads());
+        VertexConsumer consumer = buffers.getBuffer(RenderTypes.debugQuads());
 
         for (EndCityFinder.CityWaypoint wp : EndCityFinder.getWaypoints()) {
             double dx = wp.blockX() - camPos.x;
