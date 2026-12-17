@@ -17,6 +17,7 @@ import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
 import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
 import net.minecraft.world.level.levelgen.RandomState;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
+import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.structure.Structure;
 import net.minecraft.world.level.levelgen.structure.StructureSet;
 import net.minecraft.world.level.levelgen.structure.StructureStart;
@@ -27,7 +28,6 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Optional;
 import java.util.Set;
 
 public final class EndCityFinder {
@@ -245,23 +245,22 @@ public final class EndCityFinder {
             int regionX = Math.floorDiv(scanCenterChunkX, spacing) + offset[0];
             int regionZ = Math.floorDiv(scanCenterChunkZ, spacing) + offset[1];
 
-            // getPotentialStructureChunk accepts chunk coordinates and performs
-            // floorDiv(chunk, spacing) internally. Passing region indices directly
-            // would divide the coordinates a second time and generate false locations.
+            // Vanilla expects REGION coordinates here, not chunk coordinates.
+            // Multiplying by spacing before this call shifts the candidate into a
+            // completely different region and produces incorrect waypoints.
             ChunkPos candidate = cachedWorldgen.placement()
-                    .getPotentialStructureChunk(scanSeed, regionX * spacing, regionZ * spacing);
+                    .getPotentialStructureChunk(scanSeed, regionX, regionZ);
 
-            int candidateBlockX = (candidate.x << 4) + 8;
-            int candidateBlockZ = (candidate.z << 4) + 8;
+            int candidateBlockX = candidate.getMiddleBlockX();
+            int candidateBlockZ = candidate.getMiddleBlockZ();
             long dx = (long) candidateBlockX - scanCenterBlockX;
             long dz = (long) candidateBlockZ - scanCenterBlockZ;
             if (dx * dx + dz * dz > radiusSquared) continue;
             if (cfg.isChecked(candidate.x, candidate.z)) continue;
 
-            Optional<Structure.GenerationStub> result = findValidCityStart(mc, cachedWorldgen, candidate);
-            if (result.isEmpty()) continue;
+            BlockPos start = findValidCityStart(cachedWorldgen, candidate);
+            if (start == null) continue;
 
-            BlockPos start = result.get().position();
             addWaypoint(candidate.x, candidate.z, start.getX(), start.getY(), start.getZ());
         }
     }
@@ -297,22 +296,31 @@ public final class EndCityFinder {
         return null;
     }
 
-    private static Optional<Structure.GenerationStub> findValidCityStart(
-            Minecraft mc, EndCityWorldgen worldgen, ChunkPos chunkPos
-    ) {
-        Structure.GenerationContext context = new Structure.GenerationContext(
-                worldgen.registries(),
-                worldgen.generator(),
-                worldgen.biomeSource(),
-                worldgen.randomState(),
-                null,
-                worldgen.seed(),
-                chunkPos,
-                worldgen.heightAccessor(),
-                worldgen.structure().biomes()::contains
-        );
+    /**
+     * Mirrors the vanilla End City placement checks that can be evaluated without
+     * a server-side StructureTemplateManager: the candidate chunk must pass the
+     * End City biome predicate and its WORLD_SURFACE_WG height query.
+     *
+     * The old code passed a null StructureTemplateManager into GenerationContext.
+     * EndCityStructure uses that manager while assembling its template pieces, so
+     * this was not a valid way to test a candidate and could fail during scanning.
+     */
+    private static BlockPos findValidCityStart(EndCityWorldgen worldgen, ChunkPos chunkPos) {
+        int x = chunkPos.getMiddleBlockX();
+        int z = chunkPos.getMiddleBlockZ();
 
-        return worldgen.structure().findValidGenerationPoint(context);
+        Holder<Biome> biome = worldgen.biomeSource().getNoiseBiome(
+                x >> 2, 0, z >> 2, worldgen.randomState().sampler()
+        );
+        if (!worldgen.structure().biomes().contains(biome)) {
+            return null;
+        }
+
+        int y = worldgen.generator().getBaseHeight(
+                x, z, Heightmap.Types.WORLD_SURFACE_WG,
+                worldgen.heightAccessor(), worldgen.randomState()
+        );
+        return new BlockPos(x, y, z);
     }
 
     private static EndCityWorldgen getWorldgen(Minecraft mc, long seed) {
