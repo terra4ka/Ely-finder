@@ -19,6 +19,17 @@ public class WaypointHudRenderer {
         if (mc.player == null || mc.level == null || mc.options.hideGui) return;
 
         ElytraConfig cfg = ElytraConfig.get();
+
+        // Keep scan state visible even before the first waypoint is discovered.
+        graphics.drawString(
+                mc.font,
+                EndCityFinder.getScanStatus(),
+                8,
+                8,
+                0xFFFFFFFF,
+                true
+        );
+
         if (!cfg.enabled || !cfg.showIcons) return;
 
         var waypoints = EndCityFinder.getWaypoints();
