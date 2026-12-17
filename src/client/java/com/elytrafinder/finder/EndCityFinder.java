@@ -23,6 +23,8 @@ import net.minecraft.world.level.levelgen.structure.StructureSet;
 import net.minecraft.world.level.levelgen.structure.StructureStart;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplateManager;
 import net.minecraft.util.datafix.DataFixers;
+import net.minecraft.world.level.storage.LevelStorageSource;
+import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.levelgen.structure.placement.RandomSpreadStructurePlacement;
 
@@ -384,12 +386,18 @@ public final class EndCityFinder {
                     .getOrThrow(END_CITY_KEY);
             Structure structure = structureHolder.value();
 
-            StructureTemplateManager templateManager = new StructureTemplateManager(
-                    mc.getResourceManager(),
-                    null,
-                    DataFixers.getDataFixer(),
-                    registries.lookupOrThrow(Registries.BLOCK)
-            );
+            StructureTemplateManager templateManager;
+            try (LevelStorageSource.LevelStorageAccess templateStorage =
+                         LevelStorageSource.createDefault(
+                                 FabricLoader.getInstance().getConfigDir().resolve("elytrafinder-template-cache")
+                         ).createAccess("templates")) {
+                templateManager = new StructureTemplateManager(
+                        mc.getResourceManager(),
+                        templateStorage,
+                        DataFixers.getDataFixer(),
+                        registries.lookupOrThrow(Registries.BLOCK)
+                );
+            }
 
             StructureSet structureSet = registries
                     .lookupOrThrow(Registries.STRUCTURE_SET)
@@ -410,7 +418,8 @@ public final class EndCityFinder {
                     structureHolder, structure, placement, templateManager, heightAccessor
             );
             return cachedWorldgen;
-        } catch (RuntimeException exception) {
+        } catch (Exception exception) {
+            scanError = "Worldgen setup failed: " + exception.getClass().getSimpleName();
             cachedWorldgen = null;
             cachedRegistryAccess = null;
             return null;
