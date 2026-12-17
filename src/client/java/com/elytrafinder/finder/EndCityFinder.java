@@ -180,7 +180,7 @@ public class EndCityFinder {
 
             Holder<NoiseGeneratorSettings> settings = registries
                     .lookupOrThrow(Registries.NOISE_SETTINGS)
-                    .getHolderOrThrow(NoiseGeneratorSettings.END);
+                    .getOrThrow(NoiseGeneratorSettings.END);
 
             RandomState randomState = RandomState.create(
                     settings.value(),
@@ -191,7 +191,7 @@ public class EndCityFinder {
             NoiseBasedChunkGenerator generator = new NoiseBasedChunkGenerator(biomeSource, settings);
             Structure structure = registries
                     .lookupOrThrow(Registries.STRUCTURE)
-                    .getHolderOrThrow(END_CITY_KEY)
+                    .getOrThrow(END_CITY_KEY)
                     .value();
 
             cachedWorldgen = new EndCityWorldgen(
