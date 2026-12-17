@@ -9,18 +9,14 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.phys.Vec3;
-import org.joml.Matrix4f;
-import org.joml.Vector4f;
+import org.joml.Vector3fc;
 
 public class WaypointHudRenderer {
     private static final ItemStack ELYTRA_ICON = new ItemStack(Items.ELYTRA);
 
-    public static final Matrix4f LAST_MODEL_VIEW = new Matrix4f();
-    public static final Matrix4f LAST_PROJECTION = new Matrix4f();
-
     public static void renderHud(GuiGraphics graphics, DeltaTracker deltaTracker) {
         Minecraft mc = Minecraft.getInstance();
-        if (mc.player == null || mc.options.hideGui) return;
+        if (mc.player == null || mc.level == null || mc.options.hideGui) return;
 
         ElytraConfig cfg = ElytraConfig.get();
         if (!cfg.enabled || !cfg.showIcons) return;
@@ -29,7 +25,8 @@ public class WaypointHudRenderer {
         if (waypoints.isEmpty()) return;
 
         Camera camera = mc.gameRenderer.getMainCamera();
-        Vec3 camPos = camera.getPosition();
+        Vec3 camPos = camera.position();
+        Vector3fc forward = camera.forwardVector();
         EndCityFinder.CityWaypoint nearest = EndCityFinder.getNearest(mc);
 
         int screenW = graphics.guiWidth();
@@ -39,18 +36,19 @@ public class WaypointHudRenderer {
             double dx = wp.blockX() - camPos.x;
             double dy = wp.blockY() - camPos.y;
             double dz = wp.blockZ() - camPos.z;
-            double dist = Math.sqrt(dx * dx + dz * dz);
+            double dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
 
             if (dist > cfg.maxDistance) continue;
 
-            Vector4f pos = new Vector4f((float) dx, (float) dy, (float) dz, 1.0f);
-            pos.mul(LAST_MODEL_VIEW);
-            pos.mul(LAST_PROJECTION);
+            // Skip waypoints behind the active camera before projecting to screen coordinates.
+            double forwardDepth = dx * forward.x() + dy * forward.y() + dz * forward.z();
+            if (forwardDepth <= 0.0) continue;
 
-            if (pos.w <= 0.0f) continue;
-
-            float ndcX = pos.x / pos.w;
-            float ndcY = pos.y / pos.w;
+            Vec3 projected = mc.gameRenderer.projectPointToScreen(
+                    new Vec3(wp.blockX(), wp.blockY(), wp.blockZ())
+            );
+            float ndcX = (float) projected.x;
+            float ndcY = (float) projected.y;
 
             int sx = Math.round((ndcX * 0.5f + 0.5f) * screenW);
             int sy = Math.round((1.0f - (ndcY * 0.5f + 0.5f)) * screenH);
