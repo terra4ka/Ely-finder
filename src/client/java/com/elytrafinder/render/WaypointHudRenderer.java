@@ -12,7 +12,7 @@ import net.minecraft.world.phys.Vec3;
 import org.joml.Vector3fc;
 
 public class WaypointHudRenderer {
-    private static final ItemStack ELYTRA_ICON = new ItemStack(Items.ELYTRA);
+    private static final ItemStack CITY_ICON = new ItemStack(Items.PURPUR_BLOCK);
 
     public static void renderHud(GuiGraphics graphics, DeltaTracker deltaTracker) {
         Minecraft mc = Minecraft.getInstance();
@@ -40,7 +40,6 @@ public class WaypointHudRenderer {
 
             if (dist > cfg.maxDistance) continue;
 
-            // Skip waypoints behind the active camera before projecting to screen coordinates.
             double forwardDepth = dx * forward.x() + dy * forward.y() + dz * forward.z();
             if (forwardDepth <= 0.0) continue;
 
@@ -66,11 +65,11 @@ public class WaypointHudRenderer {
             int textColor = (aByte << 24) | rgb;
             int bgColor = (Math.round(alpha * 140.0f) << 24);
 
-            String label = Math.round(dist) + "m" + (isNearest ? " ★" : "");
+            String label = "End City " + Math.round(dist) + "m" + (isNearest ? " ★" : "");
             int textW = mc.font.width(label);
 
             graphics.fill(sx - textW / 2 - 4, sy + 9, sx + textW / 2 + 4, sy + 20, bgColor);
-            graphics.renderItem(ELYTRA_ICON, sx - 8, sy - 8);
+            graphics.renderItem(CITY_ICON, sx - 8, sy - 8);
             graphics.drawString(mc.font, label, sx - textW / 2, sy + 11, textColor, true);
         }
     }
