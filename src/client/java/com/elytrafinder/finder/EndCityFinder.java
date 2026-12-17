@@ -2,42 +2,67 @@ package com.elytrafinder.finder;
 
 import com.elytrafinder.config.ElytraConfig;
 import net.minecraft.client.Minecraft;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
-import net.minecraft.world.level.Level;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.LevelHeightAccessor;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.TheEndBiomeSource;
 import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
 import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
 import net.minecraft.world.level.levelgen.RandomState;
+import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.level.levelgen.structure.Structure;
+import net.minecraft.world.level.levelgen.structure.StructureSet;
+import net.minecraft.world.level.levelgen.structure.StructureStart;
+import net.minecraft.world.level.levelgen.structure.placement.RandomSpreadStructurePlacement;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
-public class EndCityFinder {
+public final class EndCityFinder {
     public record CityWaypoint(int chunkX, int chunkZ, int blockX, int blockY, int blockZ) {}
 
-    private static final int SPACING = 20;
-    private static final int SEPARATION = 11;
-    private static final int SALT = 10387313;
+    private static final int MAX_SEARCH_BLOCKS = 100_000;
+    private static final int MAX_CANDIDATES_PER_TICK = 128;
+    private static final long TICK_BUDGET_NANOS = 4_000_000L;
 
     private static final ResourceKey<Structure> END_CITY_KEY = ResourceKey.create(
             Registries.STRUCTURE,
             Identifier.fromNamespaceAndPath("minecraft", "end_city")
     );
+    private static final ResourceKey<StructureSet> END_CITIES_SET_KEY = ResourceKey.create(
+            Registries.STRUCTURE_SET,
+            Identifier.fromNamespaceAndPath("minecraft", "end_cities")
+    );
 
     private static final List<CityWaypoint> CACHED_WAYPOINTS = new ArrayList<>();
-    private static int lastPlayerChunkX = Integer.MIN_VALUE;
-    private static int lastPlayerChunkZ = Integer.MIN_VALUE;
-    private static Long lastSeed = null;
+    private static final Set<Long> KNOWN_START_CHUNKS = new HashSet<>();
+
     private static EndCityWorldgen cachedWorldgen;
+    private static RegistryAccess cachedRegistryAccess;
+
+    private static boolean scanInitialized;
+    private static long scanSeed;
+    private static int scanRadiusBlocks;
+    private static int scanCenterChunkX;
+    private static int scanCenterChunkZ;
+    private static int scanCenterBlockX;
+    private static int scanCenterBlockZ;
+    private static int scanRegionRadius;
+    private static int scanRing;
+    private static int scanRingIndex;
+    private static int scannedRegions;
+    private static boolean scanComplete;
 
     private record EndCityWorldgen(
             long seed,
@@ -45,120 +70,204 @@ public class EndCityFinder {
             TheEndBiomeSource biomeSource,
             NoiseBasedChunkGenerator generator,
             RandomState randomState,
-            Structure structure
+            Structure structure,
+            RandomSpreadStructurePlacement placement,
+            LevelHeightAccessor heightAccessor
     ) {}
+
+    private EndCityFinder() {}
 
     public static List<CityWaypoint> getWaypoints() {
         return CACHED_WAYPOINTS;
     }
 
     public static void forceRefresh() {
-        lastPlayerChunkX = Integer.MIN_VALUE;
+        resetScan();
     }
 
     public static void tick(Minecraft mc) {
         if (mc.player == null || mc.level == null) return;
+
         if (mc.level.dimension() != Level.END) {
             CACHED_WAYPOINTS.clear();
+            resetScan();
             return;
         }
 
         ElytraConfig cfg = ElytraConfig.get();
         if (!cfg.enabled) {
             CACHED_WAYPOINTS.clear();
+            resetScan();
             return;
+        }
+
+        Structure structure = getEndCityStructure(mc.level.registryAccess());
+        if (structure != null) {
+            addLoadedCityAtPlayer(mc, structure);
         }
 
         Long seed = cfg.getSeedForCurrentWorld();
         if (seed == null) {
-            CACHED_WAYPOINTS.clear();
+            // A live structure can still be found without knowing a multiplayer seed.
             return;
         }
 
-        int pChunkX = mc.player.chunkPosition().x;
-        int pChunkZ = mc.player.chunkPosition().z;
+        int radiusBlocks = clamp(cfg.searchRadiusBlocks, 1, MAX_SEARCH_BLOCKS);
+        int playerChunkX = mc.player.chunkPosition().x;
+        int playerChunkZ = mc.player.chunkPosition().z;
 
-        if (Math.abs(pChunkX - lastPlayerChunkX) < 4
-                && Math.abs(pChunkZ - lastPlayerChunkZ) < 4
-                && seed.equals(lastSeed)) {
-            return;
+        boolean worldChanged = !scanInitialized
+                || scanSeed != seed
+                || scanRadiusBlocks != radiusBlocks;
+        boolean movedFar = scanInitialized && (
+                Math.abs(playerChunkX - scanCenterChunkX) > Math.max(32, radiusBlocks / 64)
+                || Math.abs(playerChunkZ - scanCenterChunkZ) > Math.max(32, radiusBlocks / 64)
+        );
+
+        if (worldChanged || movedFar) {
+            startScan(mc, seed, radiusBlocks, playerChunkX, playerChunkZ);
         }
 
-        lastPlayerChunkX = pChunkX;
-        lastPlayerChunkZ = pChunkZ;
-        lastSeed = seed;
-
-        scan(mc, seed, pChunkX, pChunkZ, cfg);
+        if (cachedWorldgen != null && !scanComplete) {
+            processScanBatch(mc, cfg);
+        }
     }
 
-    private static void scan(Minecraft mc, long seed, int centerChunkX, int centerChunkZ, ElytraConfig cfg) {
-        CACHED_WAYPOINTS.clear();
-
-        EndCityWorldgen worldgen = getWorldgen(mc, seed);
-        if (worldgen == null) return;
-
-        int radius = cfg.searchRadiusChunks;
-
-        int minRegX = Math.floorDiv(centerChunkX - radius, SPACING);
-        int maxRegX = Math.floorDiv(centerChunkX + radius, SPACING);
-        int minRegZ = Math.floorDiv(centerChunkZ - radius, SPACING);
-        int maxRegZ = Math.floorDiv(centerChunkZ + radius, SPACING);
-
-        net.minecraft.world.level.levelgen.WorldgenRandom random =
-                new net.minecraft.world.level.levelgen.WorldgenRandom(
-                        new net.minecraft.world.level.levelgen.LegacyRandomSource(0L)
-                );
-
-        for (int rx = minRegX; rx <= maxRegX; rx++) {
-            for (int rz = minRegZ; rz <= maxRegZ; rz++) {
-                // Vanilla random-spread placement for minecraft:end_cities.
-                long regionSeed = (long) rx * 341873128712L
-                        + (long) rz * 132897987541L
-                        + seed
-                        + SALT;
-                random.setSeed(regionSeed);
-
-                int range = SPACING - SEPARATION;
-                int offsetX = (random.nextInt(range) + random.nextInt(range)) / 2;
-                int offsetZ = (random.nextInt(range) + random.nextInt(range)) / 2;
-
-                int chunkX = rx * SPACING + offsetX;
-                int chunkZ = rz * SPACING + offsetZ;
-
-                if ((long) chunkX * chunkX + (long) chunkZ * chunkZ <= 4096L) continue;
-                if (cfg.isChecked(chunkX, chunkZ)) continue;
-
-                Optional<Structure.GenerationStub> generated = findValidCityStart(
-                        mc, worldgen, seed, chunkX, chunkZ
-                );
-                if (generated.isEmpty()) continue;
-
-                net.minecraft.core.BlockPos start = generated.get().position();
-                int blockX = start.getX();
-                int blockY = start.getY();
-                int blockZ = start.getZ();
-
-                CACHED_WAYPOINTS.add(new CityWaypoint(chunkX, chunkZ, blockX, blockY, blockZ));
-            }
+    private static Structure getEndCityStructure(RegistryAccess registries) {
+        try {
+            return registries.lookupOrThrow(Registries.STRUCTURE)
+                    .getOrThrow(END_CITY_KEY)
+                    .value();
+        } catch (RuntimeException ignored) {
+            return null;
         }
+    }
+
+    private static void addLoadedCityAtPlayer(Minecraft mc, Structure structure) {
+        BlockPos playerPos = mc.player.blockPosition();
+        StructureStart start = mc.level.structureManager().getStructureWithPieceAt(playerPos, structure);
+        if (start == null || !start.isValid()) {
+            start = mc.level.structureManager().getStructureAt(playerPos, structure);
+        }
+        if (start == null || !start.isValid()) return;
+
+        BoundingBox box = start.getBoundingBox();
+        BlockPos center = box.getCenter();
+        ChunkPos startChunk = start.getChunkPos();
+        addWaypoint(startChunk.x, startChunk.z, center.getX(), center.getY(), center.getZ());
+    }
+
+    private static void startScan(
+            Minecraft mc, long seed, int radiusBlocks, int playerChunkX, int playerChunkZ
+    ) {
+        CACHED_WAYPOINTS.clear();
+        KNOWN_START_CHUNKS.clear();
+
+        scanSeed = seed;
+        scanRadiusBlocks = radiusBlocks;
+        scanCenterChunkX = playerChunkX;
+        scanCenterChunkZ = playerChunkZ;
+        scanCenterBlockX = mc.player.blockPosition().getX();
+        scanCenterBlockZ = mc.player.blockPosition().getZ();
+        scanRing = 0;
+        scanRingIndex = 0;
+        scannedRegions = 0;
+        scanComplete = false;
+        scanInitialized = true;
+
+        cachedWorldgen = getWorldgen(mc, seed);
+        if (cachedWorldgen == null) {
+            scanComplete = true;
+            return;
+        }
+
+        int radiusChunks = (radiusBlocks + 15) / 16;
+        scanRegionRadius = (radiusChunks + cachedWorldgen.placement().spacing() - 1)
+                / cachedWorldgen.placement().spacing() + 2;
+    }
+
+    private static void processScanBatch(Minecraft mc, ElytraConfig cfg) {
+        long stopAt = System.nanoTime() + TICK_BUDGET_NANOS;
+        int processed = 0;
+        long radiusSquared = (long) scanRadiusBlocks * scanRadiusBlocks;
+
+        while (!scanComplete
+                && processed < MAX_CANDIDATES_PER_TICK
+                && System.nanoTime() < stopAt) {
+            int[] offset = nextRegionOffset();
+            if (offset == null) {
+                scanComplete = true;
+                break;
+            }
+
+            processed++;
+            scannedRegions++;
+
+            int spacing = cachedWorldgen.placement().spacing();
+            int regionX = Math.floorDiv(scanCenterChunkX, spacing) + offset[0];
+            int regionZ = Math.floorDiv(scanCenterChunkZ, spacing) + offset[1];
+
+            ChunkPos candidate = cachedWorldgen.placement()
+                    .getPotentialStructureChunk(scanSeed, regionX, regionZ);
+
+            int candidateBlockX = (candidate.x << 4) + 8;
+            int candidateBlockZ = (candidate.z << 4) + 8;
+            long dx = (long) candidateBlockX - scanCenterBlockX;
+            long dz = (long) candidateBlockZ - scanCenterBlockZ;
+            if (dx * dx + dz * dz > radiusSquared) continue;
+            if (cfg.isChecked(candidate.x, candidate.z)) continue;
+
+            Optional<Structure.GenerationStub> result = findValidCityStart(mc, cachedWorldgen, candidate);
+            if (result.isEmpty()) continue;
+
+            BlockPos start = result.get().position();
+            addWaypoint(candidate.x, candidate.z, start.getX(), start.getY(), start.getZ());
+        }
+    }
+
+    /**
+     * Walks square rings around the player's current region, so nearby candidates
+     * are evaluated first. The work is time-sliced across client ticks.
+     */
+    private static int[] nextRegionOffset() {
+        while (scanRing <= scanRegionRadius) {
+            if (scanRing == 0) {
+                scanRing++;
+                return new int[]{0, 0};
+            }
+
+            int perimeter = scanRing * 8;
+            if (scanRingIndex < perimeter) {
+                int r = scanRing;
+                int k = scanRingIndex++;
+                if (k < 2 * r) return new int[]{-r + k, -r};
+                k -= 2 * r;
+                if (k < 2 * r) return new int[]{r, -r + k};
+                k -= 2 * r;
+                if (k < 2 * r) return new int[]{r - k, r};
+                k -= 2 * r;
+                return new int[]{-r, r - k};
+            }
+
+            scanRing++;
+            scanRingIndex = 0;
+        }
+
+        return null;
     }
 
     private static Optional<Structure.GenerationStub> findValidCityStart(
-            Minecraft mc, EndCityWorldgen worldgen, long seed, int chunkX, int chunkZ
+            Minecraft mc, EndCityWorldgen worldgen, ChunkPos chunkPos
     ) {
-        ChunkPos chunkPos = new ChunkPos(chunkX, chunkZ);
-
-        // The stub is only queried for its validity and position. Its deferred piece
-        // builder is not executed here, so the client does not need structure templates.
         Structure.GenerationContext context = new Structure.GenerationContext(
                 worldgen.registries(),
                 worldgen.generator(),
                 worldgen.biomeSource(),
                 worldgen.randomState(),
                 null,
-                seed,
+                worldgen.seed(),
                 chunkPos,
-                mc.level,
+                worldgen.heightAccessor(),
                 worldgen.structure().biomes()::contains
         );
 
@@ -169,7 +278,7 @@ public class EndCityFinder {
         RegistryAccess registries = mc.level.registryAccess();
         if (cachedWorldgen != null
                 && cachedWorldgen.seed() == seed
-                && cachedWorldgen.registries() == registries) {
+                && cachedRegistryAccess == registries) {
             return cachedWorldgen;
         }
 
@@ -189,19 +298,56 @@ public class EndCityFinder {
             );
 
             NoiseBasedChunkGenerator generator = new NoiseBasedChunkGenerator(biomeSource, settings);
+
             Structure structure = registries
                     .lookupOrThrow(Registries.STRUCTURE)
                     .getOrThrow(END_CITY_KEY)
                     .value();
 
+            StructureSet structureSet = registries
+                    .lookupOrThrow(Registries.STRUCTURE_SET)
+                    .getOrThrow(END_CITIES_SET_KEY)
+                    .value();
+
+            if (!(structureSet.placement() instanceof RandomSpreadStructurePlacement placement)) {
+                return null;
+            }
+
+            LevelHeightAccessor heightAccessor = LevelHeightAccessor.create(
+                    mc.level.getMinY(), mc.level.getHeight()
+            );
+
+            cachedRegistryAccess = registries;
             cachedWorldgen = new EndCityWorldgen(
-                    seed, registries, biomeSource, generator, randomState, structure
+                    seed, registries, biomeSource, generator, randomState,
+                    structure, placement, heightAccessor
             );
             return cachedWorldgen;
         } catch (RuntimeException exception) {
             cachedWorldgen = null;
+            cachedRegistryAccess = null;
             return null;
         }
+    }
+
+    private static void addWaypoint(int chunkX, int chunkZ, int blockX, int blockY, int blockZ) {
+        long key = ChunkPos.asLong(chunkX, chunkZ);
+        if (!KNOWN_START_CHUNKS.add(key)) return;
+        CACHED_WAYPOINTS.add(new CityWaypoint(chunkX, chunkZ, blockX, blockY, blockZ));
+    }
+
+    private static void resetScan() {
+        scanInitialized = false;
+        scanComplete = false;
+        scanRing = 0;
+        scanRingIndex = 0;
+        scannedRegions = 0;
+        CACHED_WAYPOINTS.clear();
+        KNOWN_START_CHUNKS.clear();
+    }
+
+    private static int clamp(int value, int min, int max) {
+        return Math.max(min, Math.min(max, value));
     }
 
     public static CityWaypoint getNearest(Minecraft mc) {
