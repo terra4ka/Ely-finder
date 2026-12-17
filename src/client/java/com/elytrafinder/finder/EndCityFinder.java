@@ -20,6 +20,7 @@ import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.level.levelgen.structure.Structure;
 import net.minecraft.world.level.levelgen.structure.StructureSet;
 import net.minecraft.world.level.levelgen.structure.StructureStart;
+import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.levelgen.structure.placement.RandomSpreadStructurePlacement;
 
 import java.util.ArrayList;
@@ -63,6 +64,7 @@ public final class EndCityFinder {
     private static int scanRingIndex;
     private static int scannedRegions;
     private static boolean scanComplete;
+    private static int loadedChunkScanTicker;
 
     private record EndCityWorldgen(
             long seed,
@@ -102,8 +104,9 @@ public final class EndCityFinder {
         }
 
         Structure structure = getEndCityStructure(mc.level.registryAccess());
-        if (structure != null) {
-            addLoadedCityAtPlayer(mc, structure);
+        if (structure != null && ++loadedChunkScanTicker >= 10) {
+            loadedChunkScanTicker = 0;
+            addLoadedCityStarts(mc, structure, cfg.searchRadiusBlocks);
         }
 
         Long seed = cfg.getSeedForCurrentWorld();
@@ -143,18 +146,34 @@ public final class EndCityFinder {
         }
     }
 
-    private static void addLoadedCityAtPlayer(Minecraft mc, Structure structure) {
-        BlockPos playerPos = mc.player.blockPosition();
-        StructureStart start = mc.level.structureManager().getStructureWithPieceAt(playerPos, structure);
-        if (start == null || !start.isValid()) {
-            start = mc.level.structureManager().getStructureAt(playerPos, structure);
-        }
-        if (start == null || !start.isValid()) return;
+    private static void addLoadedCityStarts(Minecraft mc, Structure structure, int radiusBlocks) {
+        int centerChunkX = mc.player.chunkPosition().x;
+        int centerChunkZ = mc.player.chunkPosition().z;
+        int chunkRadius = Math.min(32, (mc.options.renderDistance().get() + 2));
 
-        BoundingBox box = start.getBoundingBox();
-        BlockPos center = box.getCenter();
-        ChunkPos startChunk = start.getChunkPos();
-        addWaypoint(startChunk.x, startChunk.z, center.getX(), center.getY(), center.getZ());
+        long radiusSquared = (long) radiusBlocks * radiusBlocks;
+        BlockPos playerPos = mc.player.blockPosition();
+
+        // ClientLevel has no server-side StructureManager. Instead, inspect only chunks
+        // already present in the client cache; getChunkNow never requests or generates a chunk.
+        for (int dx = -chunkRadius; dx <= chunkRadius; dx++) {
+            for (int dz = -chunkRadius; dz <= chunkRadius; dz++) {
+                LevelChunk chunk = mc.level.getChunkSource().getChunkNow(centerChunkX + dx, centerChunkZ + dz);
+                if (chunk == null) continue;
+
+                StructureStart start = chunk.getStartForStructure(structure);
+                if (start == null || !start.isValid()) continue;
+
+                BoundingBox box = start.getBoundingBox();
+                BlockPos center = box.getCenter();
+                long xDistance = (long) center.getX() - playerPos.getX();
+                long zDistance = (long) center.getZ() - playerPos.getZ();
+                if (xDistance * xDistance + zDistance * zDistance > radiusSquared) continue;
+
+                ChunkPos startChunk = start.getChunkPos();
+                addWaypoint(startChunk.x, startChunk.z, center.getX(), center.getY(), center.getZ());
+            }
+        }
     }
 
     private static void startScan(
