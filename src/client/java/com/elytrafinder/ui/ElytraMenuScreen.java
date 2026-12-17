@@ -112,7 +112,9 @@ public class ElytraMenuScreen extends Screen {
 
     @Override
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
-        this.renderBackground(graphics, mouseX, mouseY, partialTick);
+        // Avoid the vanilla blurred background: some 1.21.11 screen renderers
+        // already request a blur in this frame, and Minecraft only allows one.
+        graphics.fill(0, 0, this.width, this.height, 0xC0101010);
         super.render(graphics, mouseX, mouseY, partialTick);
         graphics.drawCenteredString(this.font, this.title, this.width / 2, 18, 0xFFFFFFFF);
         if (!statusMessage.isEmpty()) {
