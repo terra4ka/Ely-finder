@@ -12,6 +12,7 @@ import net.minecraft.network.chat.Component;
 public class ElytraMenuScreen extends Screen {
     private EditBox seedBox;
     private EditBox beamDistanceBox;
+    private EditBox searchRadiusBox;
     private String statusMessage = "";
 
     public ElytraMenuScreen() {
@@ -38,7 +39,8 @@ public class ElytraMenuScreen extends Screen {
             try {
                 parsed = Long.parseLong(raw);
             } catch (NumberFormatException e) {
-                parsed = raw.hashCode();
+                statusMessage = "Seed must be a valid integer.";
+                return;
             }
             cfg.setSeedForCurrentWorld(parsed);
             EndCityFinder.forceRefresh();
@@ -53,23 +55,33 @@ public class ElytraMenuScreen extends Screen {
         this.addRenderableWidget(this.beamDistanceBox);
 
         this.addRenderableWidget(Button.builder(Component.literal("Save"), btn -> {
-            String raw = beamDistanceBox.getValue().trim();
-            final int distance;
-            try {
-                distance = Integer.parseInt(raw);
-            } catch (NumberFormatException e) {
-                statusMessage = "Enter a whole-number distance from 1 to 10000.";
+            Integer distance = parseRange(beamDistanceBox.getValue(), 1, 100000);
+            if (distance == null) {
+                statusMessage = "Beam distance must be 1–100000 blocks.";
                 return;
             }
-
-            if (distance < 1 || distance > 10000) {
-                statusMessage = "Distance must be between 1 and 10000 blocks.";
-                return;
-            }
-
             cfg.maxDistance = distance;
             cfg.save();
             statusMessage = "Beam distance set to " + distance + " blocks.";
+        }).bounds(cx + 45, y, 75, 20).build());
+
+        y += 30;
+        this.searchRadiusBox = new EditBox(
+                this.font, cx - 100, y, 140, 20, Component.literal("Search radius")
+        );
+        this.searchRadiusBox.setValue(String.valueOf(cfg.searchRadiusBlocks));
+        this.addRenderableWidget(this.searchRadiusBox);
+
+        this.addRenderableWidget(Button.builder(Component.literal("Save"), btn -> {
+            Integer radius = parseRange(searchRadiusBox.getValue(), 1, 100000);
+            if (radius == null) {
+                statusMessage = "Search radius must be 1–100000 blocks.";
+                return;
+            }
+            cfg.searchRadiusBlocks = radius;
+            cfg.save();
+            EndCityFinder.forceRefresh();
+            statusMessage = "Search radius set to " + radius + " blocks.";
         }).bounds(cx + 45, y, 75, 20).build());
 
         y += 30;
@@ -138,15 +150,23 @@ public class ElytraMenuScreen extends Screen {
         ).bounds(cx - 50, y, 100, 20).build());
     }
 
+    private static Integer parseRange(String raw, int min, int max) {
+        try {
+            int value = Integer.parseInt(raw.trim());
+            return value >= min && value <= max ? value : null;
+        } catch (NumberFormatException exception) {
+            return null;
+        }
+    }
+
     @Override
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
-        // Avoid the vanilla blurred background: some 1.21.11 screen renderers
-        // already request a blur in this frame, and Minecraft only allows one.
         graphics.fill(0, 0, this.width, this.height, 0xC0101010);
         super.render(graphics, mouseX, mouseY, partialTick);
         graphics.drawCenteredString(this.font, this.title, this.width / 2, 18, 0xFFFFFFFF);
         graphics.drawString(this.font, "World Seed", this.width / 2 - 100, 28, 0xFFFFFFFF);
         graphics.drawString(this.font, "Beam Distance (blocks)", this.width / 2 - 100, 58, 0xFFFFFFFF);
+        graphics.drawString(this.font, "Search Radius (blocks)", this.width / 2 - 100, 88, 0xFFFFFFFF);
         if (!statusMessage.isEmpty()) {
             graphics.drawCenteredString(this.font, statusMessage, this.width / 2, this.height - 24, 0xFF55FF55);
         }
