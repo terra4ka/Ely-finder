@@ -1,7 +1,8 @@
-# Keep required attributes used by JVM/Fabric and preserve resource-based mod metadata.
--keepattributes *
+# Stronger ProGuard obfuscation for the client mod.
+# Do not preserve source/line/local-variable debug metadata.
+-keepattributes Exceptions,InnerClasses,Signature,Deprecated,RuntimeVisibleAnnotations,RuntimeInvisibleAnnotations,RuntimeVisibleParameterAnnotations,RuntimeInvisibleParameterAnnotations,AnnotationDefault,EnclosingMethod,NestHost,NestMembers,Record
 
-# Do not shrink or optimize; only rename implementation classes and members.
+# Keep required runtime metadata and avoid shrinking/optimizing unknown Minecraft APIs.
 -dontshrink
 -dontoptimize
 -dontwarn **
@@ -9,25 +10,28 @@
 -useuniqueclassmembernames
 -overloadaggressively
 -dontusemixedcaseclassnames
--renamesourcefileattribute SourceFile
+-adaptclassstrings
 -repackageclasses 'ef'
 
-# Fabric reads this class name from fabric.mod.json.
+# Use short, non-descriptive identifiers rather than sequential readable names.
+-obfuscationdictionary tools/proguard-dictionary.txt
+-classobfuscationdictionary tools/proguard-dictionary.txt
+
+# Fabric reads this entrypoint class from fabric.mod.json.
 -keep public class com.elytrafinder.ElytraFinderClient {
     public <init>();
     public void onInitializeClient();
 }
 
-# Gson persists these public field names in config/elytrafinder.json.
-# The config class itself may be renamed and repackaged.
+# Gson persists these public config field names in elytrafinder.json.
 -keepclassmembers class com.elytrafinder.config.ElytraConfig {
     public <fields>;
 }
 
 -adaptresourcefilecontents fabric.mod.json
 
-# Screen lifecycle methods override Minecraft's Screen methods. Keep their names
-# even if ProGuard cannot resolve Minecraft's intermediary library signatures.
+# Keep Minecraft Screen overrides stable; ProGuard does not have Minecraft
+# and Fabric as library inputs, so it cannot safely identify every override.
 -keepclassmembers class com.elytrafinder.ui.ElytraMenuScreen {
     <methods>;
 }
