@@ -1,3 +1,12 @@
+buildscript {
+    repositories {
+        mavenCentral()
+    }
+    dependencies {
+        classpath 'com.guardsquare:proguard-gradle:7.10.0'
+    }
+}
+
 plugins {
     id 'net.fabricmc.fabric-loom-remap' version "${loom_version}"
     id 'maven-publish'
@@ -42,4 +51,20 @@ java {
 
 tasks.withType(JavaCompile).configureEach {
     it.options.release = 21
+}
+
+
+// Obfuscate only the remapped mod JAR. Keep Fabric's declared entrypoint and
+// Gson's persisted configuration field names stable; other mod implementation
+// classes and members are renamed. No Minecraft/Fabric dependency classes are
+// included in the input JAR.
+tasks.register('obfuscatedRemapJar', proguard.gradle.ProGuardTask) {
+    dependsOn tasks.named('remapJar')
+    injars(tasks.named('remapJar').flatMap { it.archiveFile })
+    outjars(layout.buildDirectory.file("libs/${archives_base_name}-${project.version}-obfuscated.jar"))
+    configuration file('proguard-elytra.pro')
+
+    libraryjars "${System.getProperty('java.home')}/jmods/java.base.jmod",
+            jarfilter: '!**.jar',
+            filter: '!module-info.class'
 }
