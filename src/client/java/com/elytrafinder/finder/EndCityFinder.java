@@ -169,20 +169,21 @@ public final class EndCityFinder {
 
         Structure structure = getEndCityStructure(mc.level.registryAccess());
         if (structure != null && ++loadedChunkScanTicker >= 20) {
-            loadedChunkScanTicker = 0;
             int chunkX = mc.player.chunkPosition().x;
             int chunkZ = mc.player.chunkPosition().z;
             int renderDistance = mc.options.renderDistance().get();
             if (chunkX != lastLoadedScanChunkX || chunkZ != lastLoadedScanChunkZ
                     || renderDistance != lastLoadedScanRenderDistance
                     || cfg.searchRadiusBlocks != lastLoadedScanRadius
-                    || cfg.onlyShips != lastLoadedScanShipsOnly) {
+                    || cfg.onlyShips != lastLoadedScanShipsOnly
+                    || loadedChunkScanTicker >= 100) {
                 addLoadedCityStarts(mc, structure, cfg.searchRadiusBlocks);
                 lastLoadedScanChunkX = chunkX;
                 lastLoadedScanChunkZ = chunkZ;
                 lastLoadedScanRenderDistance = renderDistance;
                 lastLoadedScanRadius = cfg.searchRadiusBlocks;
                 lastLoadedScanShipsOnly = cfg.onlyShips;
+                loadedChunkScanTicker = 0;
             }
         }
 
@@ -282,6 +283,7 @@ public final class EndCityFinder {
     ) {
         CACHED_WAYPOINTS.clear();
         KNOWN_START_CHUNKS.clear();
+        nearestDirty = true;
 
         scanSeed = seed;
         scanRadiusBlocks = radiusBlocks;
