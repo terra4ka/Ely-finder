@@ -2,6 +2,7 @@ package com.elytrafinder.ui;
 
 import com.elytrafinder.config.ElytraConfig;
 import com.elytrafinder.finder.EndCityFinder;
+import com.elytrafinder.license.LicenseManager;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
@@ -13,6 +14,7 @@ public class ElytraMenuScreen extends Screen {
     private EditBox seedBox;
     private EditBox beamDistanceBox;
     private EditBox searchRadiusBox;
+    private EditBox licenseBox;
     private String statusMessage = "";
 
     public ElytraMenuScreen() {
@@ -164,6 +166,20 @@ public class ElytraMenuScreen extends Screen {
                     statusMessage = "Cleared all checked cities for this server.";
                 }).bounds(cx - 100, y, 200, 20).build());
 
+        y += 28;
+        this.licenseBox = new EditBox(
+                this.font, cx - 100, y, 165, 20, Component.literal("License Key")
+        );
+        this.licenseBox.setMaxLength(512);
+        this.licenseBox.setValue(LicenseManager.getStoredKey());
+        this.addRenderableWidget(this.licenseBox);
+
+        this.addRenderableWidget(Button.builder(
+                Component.literal("Activate"),
+                btn -> {
+                    statusMessage = LicenseManager.activate(licenseBox.getValue());
+                }).bounds(cx + 70, y, 70, 20).build());
+
         y += 30;
         this.addRenderableWidget(Button.builder(
                 Component.literal("Done"),
@@ -188,8 +204,12 @@ public class ElytraMenuScreen extends Screen {
         graphics.drawString(this.font, "World Seed", this.width / 2 - 100, 28, 0xFFFFFFFF);
         graphics.drawString(this.font, "Beam Distance (blocks)", this.width / 2 - 100, 58, 0xFFFFFFFF);
         graphics.drawString(this.font, "Search Radius (blocks)", this.width / 2 - 100, 88, 0xFFFFFFFF);
+        graphics.drawString(this.font, "License Key", this.width / 2 - 100, this.height - 82, 0xFFFFFFFF);
+        graphics.drawString(this.font, LicenseManager.getStatus(),
+                this.width / 2 - 100, this.height - 50, 0xFFCCCCCC);
         if (!statusMessage.isEmpty()) {
-            graphics.drawCenteredString(this.font, statusMessage, this.width / 2, this.height - 24, 0xFF55FF55);
+            graphics.drawCenteredString(this.font, statusMessage, this.width / 2, this.height - 24,
+                    statusMessage.startsWith("License active") ? 0xFF55FF55 : 0xFFFF7777);
         }
     }
 }
