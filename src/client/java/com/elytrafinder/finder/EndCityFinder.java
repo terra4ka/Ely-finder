@@ -96,8 +96,8 @@ public final class EndCityFinder {
     private static int lastLoadedScanRadius = -1;
     private static boolean lastLoadedScanShipsOnly;
     private static CityWaypoint cachedNearest;
-    private static double cachedNearestX;
-    private static double cachedNearestZ;
+    private static int cachedNearestBlockX = Integer.MIN_VALUE;
+    private static int cachedNearestBlockZ = Integer.MIN_VALUE;
     private static boolean nearestDirty = true;
 
     private record EndCityWorldgen(
@@ -319,18 +319,20 @@ public final class EndCityFinder {
         while (!scanComplete
                 && processed < MAX_CANDIDATES_PER_TICK
                 && System.nanoTime() < stopAt) {
-            int[] offset = nextRegionOffset();
-            if (offset == null) {
+            long offset = nextRegionOffset();
+            if (offset == Long.MIN_VALUE) {
                 scanComplete = true;
                 break;
             }
+            int offsetX = (int) (offset >> 32);
+            int offsetZ = (int) offset;
 
             processed++;
             scannedRegions++;
 
             int spacing = cachedWorldgen.placement().spacing();
-            int regionX = Math.floorDiv(scanCenterChunkX, spacing) + offset[0];
-            int regionZ = Math.floorDiv(scanCenterChunkZ, spacing) + offset[1];
+            int regionX = Math.floorDiv(scanCenterChunkX, spacing) + offsetX;
+            int regionZ = Math.floorDiv(scanCenterChunkZ, spacing) + offsetZ;
 
             // Vanilla's getPotentialStructureChunk() takes source CHUNK
             // coordinates and internally floor-divides by spacing. Multiply
@@ -371,31 +373,35 @@ public final class EndCityFinder {
      * Walks square rings around the player's current region, so nearby candidates
      * are evaluated first. The work is time-sliced across client ticks.
      */
-    private static int[] nextRegionOffset() {
+    private static long nextRegionOffset() {
         while (scanRing <= scanRegionRadius) {
             if (scanRing == 0) {
                 scanRing++;
-                return new int[]{0, 0};
+                return 0L;
             }
 
             int perimeter = scanRing * 8;
             if (scanRingIndex < perimeter) {
                 int r = scanRing;
                 int k = scanRingIndex++;
-                if (k < 2 * r) return new int[]{-r + k, -r};
+                if (k < 2 * r) return packOffset(-r + k, -r);
                 k -= 2 * r;
-                if (k < 2 * r) return new int[]{r, -r + k};
+                if (k < 2 * r) return packOffset(r, -r + k);
                 k -= 2 * r;
-                if (k < 2 * r) return new int[]{r - k, r};
+                if (k < 2 * r) return packOffset(r - k, r);
                 k -= 2 * r;
-                return new int[]{-r, r - k};
+                return packOffset(-r, r - k);
             }
 
             scanRing++;
             scanRingIndex = 0;
         }
 
-        return null;
+        return Long.MIN_VALUE;
+    }
+
+    private static long packOffset(int x, int z) {
+        return ((long) x << 32) | (z & 0xFFFFFFFFL);
     }
 
     /**
@@ -665,13 +671,17 @@ public final class EndCityFinder {
 
     public static CityWaypoint getNearest(Minecraft mc) {
         if (mc.player == null || CACHED_WAYPOINTS.isEmpty()) return null;
-        double px = mc.player.getX();
-        double pz = mc.player.getZ();
+        // Rendering calls this from both the world and HUD passes. Recompute at
+        // most once per player block rather than once per tiny position change.
+        int playerBlockX = mc.player.blockPosition().getX();
+        int playerBlockZ = mc.player.blockPosition().getZ();
         if (!nearestDirty && cachedNearest != null
-                && Double.compare(px, cachedNearestX) == 0
-                && Double.compare(pz, cachedNearestZ) == 0) {
+                && playerBlockX == cachedNearestBlockX
+                && playerBlockZ == cachedNearestBlockZ) {
             return cachedNearest;
         }
+        double px = mc.player.getX();
+        double pz = mc.player.getZ();
         CityWaypoint nearest = null;
         double bestDistanceSquared = Double.MAX_VALUE;
         for (CityWaypoint waypoint : CACHED_WAYPOINTS) {
@@ -684,8 +694,8 @@ public final class EndCityFinder {
             }
         }
         cachedNearest = nearest;
-        cachedNearestX = px;
-        cachedNearestZ = pz;
+        cachedNearestBlockX = playerBlockX;
+        cachedNearestBlockZ = playerBlockZ;
         nearestDirty = false;
         return nearest;
     }
