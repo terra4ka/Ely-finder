@@ -25,11 +25,14 @@ jobs:
           gradle-version: '9.9.3'
 
       - name: Build Mod JAR
-        run: gradle build --no-daemon
+        run: gradle build obfuscatedRemapJar --no-daemon
 
       - name: Upload Compiled JAR
         uses: actions/upload-artifact@v4
         with:
           name: elytrafinder-1.21.11-jar
-          path: build/libs/elytrafinder-*.jar
+          path: |
+            build/libs/elytrafinder-*-obfuscated.jar
+            tools/ElytraKeyGen.java
+            tools/README-license-keys.md
           if-no-files-found: error
