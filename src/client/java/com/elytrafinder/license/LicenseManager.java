@@ -112,7 +112,6 @@ public final class LicenseManager {
 
         licensed = false;
         lastVerifiedNanos = 0L;
-        activationRequested = true;
         status = "Contacting license server...";
         NETWORK.execute(() -> {
             try {
