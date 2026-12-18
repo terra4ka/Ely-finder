@@ -16,16 +16,9 @@
 }
 
 # Gson persists these public field names in config/elytrafinder.json.
--keep class com.elytrafinder.config.ElytraConfig {
-    public *;
-}
-
-# Keep the license format's public verifier APIs stable across obfuscated builds.
--keep public class com.elytrafinder.license.LicenseManager {
-    public static boolean isLicensed();
-    public static java.lang.String getStatus();
-    public static java.lang.String getStoredKey();
-    public static java.lang.String activate(java.lang.String);
+# The config class itself may be renamed and repackaged.
+-keepclassmembers class com.elytrafinder.config.ElytraConfig {
+    public <fields>;
 }
 
 -adaptresourcefilecontents fabric.mod.json
