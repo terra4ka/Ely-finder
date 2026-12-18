@@ -295,7 +295,12 @@ public final class EndCityFinder {
                 addWaypoint(candidate.x, candidate.z,
                         startPos.getX(), startPos.getY(), startPos.getZ());
             } catch (RuntimeException exception) {
-                scanError = "Candidate check failed: " + exception.getClass().getSimpleName();
+                String detail = exception.getMessage() == null ? "" : " (" + exception.getMessage() + ")";
+                StackTraceElement[] trace = exception.getStackTrace();
+                String origin = trace.length == 0 ? "" :
+                        " at " + trace[0].getClassName() + "." + trace[0].getMethodName();
+                scanError = "Candidate check failed: " + exception.getClass().getSimpleName()
+                        + detail + origin;
             }
         }
     }
@@ -373,8 +378,12 @@ public final class EndCityFinder {
             // biome, noise settings, and noise parameters.
             HolderLookup.Provider vanillaWorldgen = VanillaRegistries.createLookup();
 
+            // Use the active world's biome registry for the End biome holders.
+            // In particular, it carries the biome tag bindings used by the
+            // End City's HAS_END_CITY biome predicate. VanillaRegistries' data
+            // bootstrap supplies raw holders without the loaded world tag bindings.
             TheEndBiomeSource biomeSource = TheEndBiomeSource.create(
-                    vanillaWorldgen.lookupOrThrow(Registries.BIOME)
+                    registries.lookupOrThrow(Registries.BIOME)
             );
 
             Holder<NoiseGeneratorSettings> settings = vanillaWorldgen
