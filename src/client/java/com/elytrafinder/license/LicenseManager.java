@@ -27,6 +27,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class LicenseManager {
     private static final String API_BASE = "https://elytrafinder-license.g7404601.workers.dev";
     private static final long VERIFY_INTERVAL_NANOS = Duration.ofSeconds(15).toNanos();
+    // Allows the in-flight HTTPS check to finish; a failed/expired request still revokes access immediately.
+    private static final long MAX_VERIFICATION_AGE_NANOS = Duration.ofSeconds(24).toNanos();
     private static final long REQUEST_TIMEOUT_SECONDS = 8L;
 
     private static final HttpClient HTTP = HttpClient.newBuilder()
@@ -65,9 +67,8 @@ public final class LicenseManager {
         }
 
         if (REQUEST_IN_FLIGHT.compareAndSet(false, true)) {
-            // No offline grace period: once the last successful check is stale,
-            // licensed features remain disabled until the server confirms again.
-            licensed = false;
+            // Keep the last confirmed state while this bounded request is in flight.
+            // A timeout, network error, expiry, or server rejection calls reject() and disables access.
             status = "Verifying license online...";
             NETWORK.execute(() -> {
                 try {
@@ -82,7 +83,7 @@ public final class LicenseManager {
     public static boolean isLicensed() {
         if (!licensed) return false;
         long verified = lastVerifiedNanos;
-        if (verified == 0L || System.nanoTime() - verified >= VERIFY_INTERVAL_NANOS) {
+        if (verified == 0L || System.nanoTime() - verified >= MAX_VERIFICATION_AGE_NANOS) {
             licensed = false;
             return false;
         }
