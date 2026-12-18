@@ -24,6 +24,8 @@ public class ElytraConfig {
     public int searchRadiusBlocks = 10000;
     public float beamAlpha = 0.45f;
     public int waypointColor = 0xFFAA55FF;
+    public String licenseKey = "";
+    public long licenseLastSeenMillis = 0L;
 
     public Map<String, Long> serverSeeds = new HashMap<>();
     public Map<String, Set<String>> checkedCities = new HashMap<>();
