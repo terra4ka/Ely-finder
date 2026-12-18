@@ -14,6 +14,7 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LevelHeightAccessor;
 import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.biome.Biomes;
 import net.minecraft.world.level.biome.TheEndBiomeSource;
 import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
 import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
@@ -356,7 +357,10 @@ public final class EndCityFinder {
                 worldgen.seed(),
                 chunkPos,
                 worldgen.heightAccessor(),
-                biome -> worldgen.structure().biomes().contains(biome)
+                biome -> biome.unwrapKey()
+                        .map(key -> key.equals(Biomes.END_HIGHLANDS)
+                                || key.equals(Biomes.END_MIDLANDS))
+                        .orElse(false)
         );
 
         return worldgen.structure().findValidGenerationPoint(context)
