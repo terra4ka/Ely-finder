@@ -2,6 +2,7 @@ package com.elytrafinder.render;
 
 import com.elytrafinder.config.ElytraConfig;
 import com.elytrafinder.finder.EndCityFinder;
+import com.elytrafinder.license.LicenseManager;
 import net.minecraft.client.Camera;
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
@@ -17,6 +18,11 @@ public class WaypointHudRenderer {
     public static void renderHud(GuiGraphics graphics, DeltaTracker deltaTracker) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null || mc.level == null || mc.options.hideGui) return;
+
+        if (!LicenseManager.isLicensed()) {
+            graphics.drawString(mc.font, LicenseManager.getStatus(), 8, 8, 0xFFFF7777, true);
+            return;
+        }
 
         ElytraConfig cfg = ElytraConfig.get();
 
