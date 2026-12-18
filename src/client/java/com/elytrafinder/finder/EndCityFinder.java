@@ -1,6 +1,7 @@
 package com.elytrafinder.finder;
 
 import com.elytrafinder.config.ElytraConfig;
+import com.elytrafinder.license.LicenseManager;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.QuartPos;
@@ -110,6 +111,7 @@ public final class EndCityFinder {
     }
 
     public static String getScanStatus() {
+        if (!LicenseManager.isLicensed()) return LicenseManager.getStatus();
         ElytraConfig cfg = ElytraConfig.get();
         if (!scanError.isEmpty()) return "Scan error: " + scanError;
         if (!cfg.enabled) return "ElytraFinder disabled";
@@ -136,6 +138,12 @@ public final class EndCityFinder {
 
     public static void tick(Minecraft mc) {
         if (mc.player == null || mc.level == null) return;
+
+        if (!LicenseManager.isLicensed()) {
+            CACHED_WAYPOINTS.clear();
+            resetScan();
+            return;
+        }
 
         if (mc.level.dimension() != Level.END) {
             CACHED_WAYPOINTS.clear();
