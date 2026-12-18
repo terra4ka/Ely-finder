@@ -34,6 +34,7 @@ import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemp
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.util.datafix.DataFixers;
 import net.minecraft.world.level.storage.LevelStorageSource;
+import net.minecraft.world.level.storage.LevelResource;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.levelgen.structure.placement.RandomSpreadStructurePlacement;
@@ -41,6 +42,9 @@ import net.minecraft.world.level.levelgen.structure.placement.RandomSpreadStruct
 import java.util.ArrayList;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.charset.StandardCharsets;
+import java.io.InputStream;
+import java.util.Base64;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
@@ -68,6 +72,7 @@ public final class EndCityFinder {
     private static EndCityWorldgen cachedWorldgen;
     private static RegistryAccess cachedRegistryAccess;
     private static LevelStorageSource.LevelStorageAccess templateStorageAccess;
+    private static boolean templatesExtracted;
 
     private static boolean scanInitialized;
     private static long scanSeed;
@@ -461,6 +466,40 @@ public final class EndCityFinder {
         return validBiome ? startPos : null;
     }
 
+    private static void ensureBundledEndCityTemplates() throws Exception {
+        if (templatesExtracted) return;
+
+        Path generatedDir = templateStorageAccess.getLevelPath(LevelResource.GENERATED_DIR)
+                .resolve("minecraft")
+                .resolve("structures")
+                .resolve("end_city");
+        Files.createDirectories(generatedDir);
+
+        // These are the unmodified 1.21.11 vanilla End City structure templates.
+        // Install them in StructureTemplateManager's generated-template directory
+        // because the multiplayer client does not receive server data-pack files.
+        for (int part = 1; part <= 3; part++) {
+            String resource = "/elytrafinder/end_city_templates_" + part + ".txt";
+            try (InputStream input = EndCityFinder.class.getResourceAsStream(resource)) {
+                if (input == null) {
+                    throw new java.io.IOException("Missing bundled template data: " + resource);
+                }
+                String content = new String(input.readAllBytes(), StandardCharsets.US_ASCII);
+                for (String line : content.split("\\R")) {
+                    if (line.isBlank()) continue;
+                    int separator = line.indexOf('|');
+                    if (separator <= 0 || separator == line.length() - 1) {
+                        throw new java.io.IOException("Invalid bundled template entry in " + resource);
+                    }
+                    String fileName = line.substring(0, separator);
+                    byte[] nbt = Base64.getDecoder().decode(line.substring(separator + 1));
+                    Files.write(generatedDir.resolve(fileName), nbt);
+                }
+            }
+        }
+        templatesExtracted = true;
+    }
+
     private static EndCityWorldgen getWorldgen(Minecraft mc, long seed) {
         RegistryAccess registries = mc.level.registryAccess();
         if (cachedWorldgen != null
@@ -523,6 +562,7 @@ public final class EndCityFinder {
                 templateStorageAccess = LevelStorageSource.createDefault(cacheDirectory)
                         .createAccess("templates");
             }
+            ensureBundledEndCityTemplates();
             StructureTemplateManager templateManager = new StructureTemplateManager(
                     mc.getResourceManager(),
                     templateStorageAccess,
