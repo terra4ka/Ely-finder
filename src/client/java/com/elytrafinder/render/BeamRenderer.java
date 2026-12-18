@@ -28,12 +28,13 @@ public class BeamRenderer {
 
         VertexConsumer consumer = buffers.getBuffer(RenderTypes.debugQuads());
 
+        double maxDistanceSquared = (double) cfg.maxDistance * cfg.maxDistance;
         for (EndCityFinder.CityWaypoint wp : EndCityFinder.getWaypoints()) {
             double dx = wp.blockX() - camPos.x;
             double dz = wp.blockZ() - camPos.z;
-            double dist = Math.sqrt(dx * dx + dz * dz);
-
-            if (dist > cfg.maxDistance) continue;
+            double distanceSquared = dx * dx + dz * dz;
+            if (distanceSquared > maxDistanceSquared) continue;
+            double dist = Math.sqrt(distanceSquared);
 
             float alpha = cfg.beamAlpha;
             if (cfg.distanceFade) {
