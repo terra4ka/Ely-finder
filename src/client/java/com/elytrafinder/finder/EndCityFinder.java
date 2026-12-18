@@ -28,10 +28,19 @@ import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.structure.Structure;
 import net.minecraft.world.level.levelgen.structure.StructureSet;
 import net.minecraft.world.level.levelgen.structure.StructureStart;
+import net.minecraft.world.level.levelgen.structure.StructurePiece;
+import net.minecraft.world.level.levelgen.structure.TemplateStructurePiece;
+import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplateManager;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.util.datafix.DataFixers;
+import net.minecraft.world.level.storage.LevelStorageSource;
+import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.levelgen.structure.placement.RandomSpreadStructurePlacement;
 
 import java.util.ArrayList;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
@@ -58,6 +67,7 @@ public final class EndCityFinder {
 
     private static EndCityWorldgen cachedWorldgen;
     private static RegistryAccess cachedRegistryAccess;
+    private static LevelStorageSource.LevelStorageAccess templateStorageAccess;
 
     private static boolean scanInitialized;
     private static long scanSeed;
@@ -84,6 +94,7 @@ public final class EndCityFinder {
             Holder<Structure> structureHolder,
             Structure structure,
             RandomSpreadStructurePlacement placement,
+            StructureTemplateManager templateManager,
             LevelHeightAccessor heightAccessor
     ) {}
 
@@ -195,7 +206,7 @@ public final class EndCityFinder {
                 // A structure start is stored in its origin chunk. Neighboring chunks
                 // store references to that origin, so inspect both to detect a city even
                 // when the player is standing far from the origin chunk.
-                addLoadedStart(mc, chunk.getStartForStructure(structure), playerPos, radiusSquared);
+                addLoadedStart(mc, chunk.getStartForStructure(structure), playerPos, radiusSquared, ElytraConfig.get().onlyShips);
 
                 for (long reference : chunk.getReferencesForStructure(structure)) {
                     int startChunkX = ChunkPos.getX(reference);
@@ -204,7 +215,8 @@ public final class EndCityFinder {
                     if (startChunk == null) continue;
 
                     addLoadedStart(
-                            mc, startChunk.getStartForStructure(structure), playerPos, radiusSquared
+                            mc, startChunk.getStartForStructure(structure), playerPos, radiusSquared,
+                            ElytraConfig.get().onlyShips
                     );
                 }
             }
@@ -212,9 +224,10 @@ public final class EndCityFinder {
     }
 
     private static void addLoadedStart(
-            Minecraft mc, StructureStart start, BlockPos playerPos, long radiusSquared
+            Minecraft mc, StructureStart start, BlockPos playerPos, long radiusSquared, boolean shipsOnly
     ) {
         if (start == null || !start.isValid()) return;
+        if (shipsOnly && !hasElytraMarker(start)) return;
 
         BoundingBox box = start.getBoundingBox();
         BlockPos center = box.getCenter();
@@ -297,6 +310,10 @@ public final class EndCityFinder {
                 BlockPos startPos = findValidCityStart(cachedWorldgen, candidate);
                 if (startPos == null) continue;
 
+                if (cfg.onlyShips && !hasGeneratedElytraShip(cachedWorldgen, candidate)) {
+                    continue;
+                }
+
                 addWaypoint(candidate.x, candidate.z,
                         startPos.getX(), startPos.getY(), startPos.getZ());
             } catch (RuntimeException exception) {
@@ -339,6 +356,50 @@ public final class EndCityFinder {
         }
 
         return null;
+    }
+
+    /**
+     * Generate the real End City piece layout and require the "Elytra" data
+     * marker used by vanilla's EndCityPieces.EndCityPiece.handleDataMarker().
+     * That marker exists in the ship template containing the Elytra item frame.
+     */
+    private static boolean hasGeneratedElytraShip(EndCityWorldgen worldgen, ChunkPos chunkPos) {
+        StructureStart start = worldgen.structure().generate(
+                worldgen.structureHolder(),
+                Level.END,
+                worldgen.registries(),
+                worldgen.generator(),
+                worldgen.biomeSource(),
+                worldgen.randomState(),
+                worldgen.templateManager(),
+                worldgen.seed(),
+                chunkPos,
+                0,
+                worldgen.heightAccessor(),
+                biome -> biome.unwrapKey()
+                        .map(key -> key.equals(Biomes.END_HIGHLANDS)
+                                || key.equals(Biomes.END_MIDLANDS))
+                        .orElse(false)
+        );
+        return start != null && start.isValid() && hasElytraMarker(start);
+    }
+
+    private static boolean hasElytraMarker(StructureStart start) {
+        for (StructurePiece piece : start.getPieces()) {
+            if (!(piece instanceof TemplateStructurePiece templatePiece)) continue;
+
+            var markers = templatePiece.template().filterBlocks(
+                    templatePiece.templatePosition(),
+                    templatePiece.placeSettings(),
+                    Blocks.STRUCTURE_BLOCK
+            );
+            for (var marker : markers) {
+                if (marker.nbt() == null) continue;
+                String metadata = marker.nbt().getStringOr("metadata", "");
+                if (metadata.startsWith("Elytra")) return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -452,6 +513,23 @@ public final class EndCityFinder {
                 return null;
             }
 
+            // Structure.generate() needs vanilla End City NBT templates only
+            // when "Ships only" is enabled. Keep the storage access alive because
+            // StructureTemplateManager retains its generated-structure directory.
+            if (templateStorageAccess == null) {
+                Path cacheDirectory = FabricLoader.getInstance().getConfigDir()
+                        .resolve("elytrafinder-template-cache");
+                Files.createDirectories(cacheDirectory);
+                templateStorageAccess = LevelStorageSource.createDefault(cacheDirectory)
+                        .createAccess("templates");
+            }
+            StructureTemplateManager templateManager = new StructureTemplateManager(
+                    mc.getResourceManager(),
+                    templateStorageAccess,
+                    DataFixers.getDataFixer(),
+                    registries.lookupOrThrow(Registries.BLOCK)
+            );
+
             LevelHeightAccessor heightAccessor = LevelHeightAccessor.create(
                     mc.level.getMinY(), mc.level.getHeight()
             );
@@ -459,7 +537,7 @@ public final class EndCityFinder {
             cachedRegistryAccess = registries;
             cachedWorldgen = new EndCityWorldgen(
                     seed, registries, biomeSource, generator, randomState,
-                    structureHolder, structure, placement, heightAccessor
+                    structureHolder, structure, placement, templateManager, heightAccessor
             );
             return cachedWorldgen;
         } catch (Exception exception) {
