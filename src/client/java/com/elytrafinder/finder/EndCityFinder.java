@@ -23,15 +23,9 @@ import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.structure.Structure;
 import net.minecraft.world.level.levelgen.structure.StructureSet;
 import net.minecraft.world.level.levelgen.structure.StructureStart;
-import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplateManager;
-import net.minecraft.util.datafix.DataFixers;
-import net.minecraft.world.level.storage.LevelStorageSource;
-import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.levelgen.structure.placement.RandomSpreadStructurePlacement;
 
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -59,7 +53,6 @@ public final class EndCityFinder {
 
     private static EndCityWorldgen cachedWorldgen;
     private static RegistryAccess cachedRegistryAccess;
-    private static LevelStorageSource.LevelStorageAccess templateStorageAccess;
 
     private static boolean scanInitialized;
     private static long scanSeed;
@@ -86,7 +79,6 @@ public final class EndCityFinder {
             Holder<Structure> structureHolder,
             Structure structure,
             RandomSpreadStructurePlacement placement,
-            StructureTemplateManager templateManager,
             LevelHeightAccessor heightAccessor
     ) {}
 
@@ -285,8 +277,11 @@ public final class EndCityFinder {
             // Vanilla expects REGION coordinates here, not chunk coordinates.
             // Multiplying by spacing before this call shifts the candidate into a
             // completely different region and produces incorrect waypoints.
+            // getPotentialStructureChunk takes SOURCE CHUNK coordinates and
+            // internally divides them by spacing. Pass the region origin in
+            // chunk coordinates so each ring offset addresses a distinct region.
             ChunkPos candidate = cachedWorldgen.placement()
-                    .getPotentialStructureChunk(scanSeed, regionX, regionZ);
+                    .getPotentialStructureChunk(scanSeed, regionX * spacing, regionZ * spacing);
 
             int candidateBlockX = candidate.getMiddleBlockX();
             int candidateBlockZ = candidate.getMiddleBlockZ();
@@ -296,12 +291,11 @@ public final class EndCityFinder {
             if (cfg.isChecked(candidate.x, candidate.z)) continue;
 
             try {
-                StructureStart start = findValidCityStart(cachedWorldgen, candidate);
-                if (start == null || !start.isValid()) continue;
+                BlockPos startPos = findValidCityStart(cachedWorldgen, candidate);
+                if (startPos == null) continue;
 
-                BoundingBox box = start.getBoundingBox();
-                BlockPos center = box.getCenter();
-                addWaypoint(candidate.x, candidate.z, center.getX(), center.getY(), center.getZ());
+                addWaypoint(candidate.x, candidate.z,
+                        startPos.getX(), startPos.getY(), startPos.getZ());
             } catch (RuntimeException exception) {
                 scanError = "Candidate check failed: " + exception.getClass().getSimpleName();
             }
@@ -344,21 +338,27 @@ public final class EndCityFinder {
      * terrain rules and assembles its real template pieces instead of treating
      * every biome/height-eligible candidate as a city.
      */
-    private static StructureStart findValidCityStart(EndCityWorldgen worldgen, ChunkPos chunkPos) {
-        return worldgen.structure().generate(
-                worldgen.structureHolder(),
-                Level.END,
+    private static BlockPos findValidCityStart(EndCityWorldgen worldgen, ChunkPos chunkPos) {
+        // EndCityStructure's vanilla placement decision is made in
+        // findValidGenerationPoint(): it checks the rotated 5x5 terrain heights
+        // and the biome at the proposed start position. Calling generate()
+        // additionally assembles NBT template pieces, which a client does not
+        // need just to locate the city and may not have in its resource manager.
+        Structure.GenerationContext context = new Structure.GenerationContext(
                 worldgen.registries(),
                 worldgen.generator(),
                 worldgen.biomeSource(),
                 worldgen.randomState(),
-                worldgen.templateManager(),
+                null,
                 worldgen.seed(),
                 chunkPos,
-                0,
                 worldgen.heightAccessor(),
                 biome -> worldgen.structure().biomes().contains(biome)
         );
+
+        return worldgen.structure().findValidGenerationPoint(context)
+                .map(Structure.GenerationStub::position)
+                .orElse(null);
     }
 
     private static EndCityWorldgen getWorldgen(Minecraft mc, long seed) {
@@ -400,23 +400,6 @@ public final class EndCityFinder {
                     .getOrThrow(END_CITY_KEY);
             Structure structure = structureHolder.value();
 
-            // Keep this session open: StructureTemplateManager uses it when
-            // resolving generated structure templates after construction.
-            if (templateStorageAccess == null) {
-                Path cacheDirectory = FabricLoader.getInstance().getConfigDir()
-                        .resolve("elytrafinder-template-cache");
-                Files.createDirectories(cacheDirectory);
-                templateStorageAccess = LevelStorageSource.createDefault(cacheDirectory)
-                        .createAccess("templates");
-            }
-
-            StructureTemplateManager templateManager = new StructureTemplateManager(
-                    mc.getResourceManager(),
-                    templateStorageAccess,
-                    DataFixers.getDataFixer(),
-                    registries.lookupOrThrow(Registries.BLOCK)
-            );
-
             StructureSet structureSet = vanillaWorldgen
                     .lookupOrThrow(Registries.STRUCTURE_SET)
                     .getOrThrow(END_CITIES_SET_KEY)
@@ -433,7 +416,7 @@ public final class EndCityFinder {
             cachedRegistryAccess = registries;
             cachedWorldgen = new EndCityWorldgen(
                     seed, registries, biomeSource, generator, randomState,
-                    structureHolder, structure, placement, templateManager, heightAccessor
+                    structureHolder, structure, placement, heightAccessor
             );
             return cachedWorldgen;
         } catch (Exception exception) {
