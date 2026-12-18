@@ -43,6 +43,7 @@ public class ElytraFinderClient implements ClientModInitializer {
         ));
 
         ClientTickEvents.END_CLIENT_TICK.register(mc -> {
+            LicenseManager.tick();
             EndCityFinder.tick(mc);
 
             while (openMenuKey.consumeClick()) {
