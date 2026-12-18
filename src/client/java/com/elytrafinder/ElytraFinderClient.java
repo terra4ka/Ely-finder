@@ -4,6 +4,7 @@ import com.elytrafinder.config.ElytraConfig;
 import com.elytrafinder.finder.EndCityFinder;
 import com.elytrafinder.render.BeamRenderer;
 import com.elytrafinder.ui.ElytraMenuScreen;
+import com.elytrafinder.license.LicenseManager;
 import com.mojang.blaze3d.platform.InputConstants;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
@@ -49,10 +50,11 @@ public class ElytraFinderClient implements ClientModInitializer {
             }
 
             while (markCheckedKey.consumeClick()) {
+                if (!LicenseManager.isLicensed()) continue;
                 EndCityFinder.CityWaypoint nearest = EndCityFinder.getNearest(mc);
                 if (nearest != null && mc.player != null) {
                     ElytraConfig.get().markChecked(nearest.chunkX(), nearest.chunkZ());
-                    EndCityFinder.forceRefresh();
+                    EndCityFinder.removeWaypoint(nearest.chunkX(), nearest.chunkZ());
                     mc.player.displayClientMessage(
                             Component.literal("§d[ElytraFinder] §aMarked city at " +
                                     nearest.blockX() + ", " + nearest.blockZ() + " as checked."),
