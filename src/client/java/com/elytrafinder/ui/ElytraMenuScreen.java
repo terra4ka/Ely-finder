@@ -175,6 +175,7 @@ public class ElytraMenuScreen extends Screen {
                 btn -> {
                     boolean next = !btn.getMessage().getString().endsWith("ON");
                     action.accept(next);
+                    ElytraConfig.get().save();
                     btn.setMessage(Component.literal(name + ": " + onOff(next)));
                 }).bounds(x, y, width, 20).build());
     }
