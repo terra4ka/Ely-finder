@@ -15,159 +15,172 @@ public class ElytraMenuScreen extends Screen {
     private EditBox beamDistanceBox;
     private EditBox searchRadiusBox;
     private EditBox licenseBox;
-    private int licenseRowY;
+    private int leftX;
+    private int rightX;
+    private int columnWidth;
+    private int licenseStatusY;
     private String statusMessage = "";
 
     public ElytraMenuScreen() {
-        super(Component.literal("ElytraFinder Settings"));
+        super(Component.literal("ElytraFinder"));
     }
 
     @Override
     protected void init() {
         ElytraConfig cfg = ElytraConfig.get();
-        int cx = this.width / 2;
-        int y = 40;
+        columnWidth = Math.max(120, Math.min(190, (this.width - 36) / 2));
+        int gap = 12;
+        leftX = this.width / 2 - gap / 2 - columnWidth;
+        rightX = this.width / 2 + gap / 2;
 
-        this.seedBox = new EditBox(this.font, cx - 100, y, 140, 20, Component.literal("World Seed"));
+        int y = 54;
+        int fieldWidth = Math.max(58, columnWidth - 62);
+        int buttonX = leftX + fieldWidth + 4;
+        int buttonWidth = columnWidth - fieldWidth - 4;
+
+        seedBox = new EditBox(this.font, leftX, y, fieldWidth, 20, Component.literal("World seed"));
         Long currentSeed = cfg.getSeedForCurrentWorld();
-        if (currentSeed != null) this.seedBox.setValue(String.valueOf(currentSeed));
-        this.addRenderableWidget(this.seedBox);
-
-        this.addRenderableWidget(Button.builder(Component.literal("Save Seed"), btn -> {
+        if (currentSeed != null) seedBox.setValue(String.valueOf(currentSeed));
+        seedBox.setMaxLength(32);
+        addRenderableWidget(seedBox);
+        addRenderableWidget(Button.builder(Component.literal("Save"), btn -> {
             String raw = seedBox.getValue().trim();
-            if (raw.isEmpty()) return;
+            if (raw.isEmpty()) {
+                statusMessage = "Enter a world seed first.";
+                return;
+            }
             try {
                 long parsed = Long.parseLong(raw);
                 cfg.setSeedForCurrentWorld(parsed);
                 EndCityFinder.forceRefresh();
-                statusMessage = "Saved seed: " + parsed;
+                statusMessage = "World seed saved.";
             } catch (NumberFormatException e) {
                 statusMessage = "Seed must be a valid integer.";
             }
-        }).bounds(cx + 45, y, 75, 20).build());
+        }).bounds(buttonX, y, buttonWidth, 20).build());
 
-        y += 30;
-        this.beamDistanceBox = new EditBox(this.font, cx - 100, y, 140, 20, Component.literal("Beam distance"));
-        this.beamDistanceBox.setValue(String.valueOf(cfg.maxDistance));
-        this.addRenderableWidget(this.beamDistanceBox);
-        this.addRenderableWidget(Button.builder(Component.literal("Save"), btn -> {
+        y += 48;
+        beamDistanceBox = new EditBox(this.font, leftX, y, fieldWidth, 20, Component.literal("Beam distance"));
+        beamDistanceBox.setValue(String.valueOf(cfg.maxDistance));
+        addRenderableWidget(beamDistanceBox);
+        addRenderableWidget(Button.builder(Component.literal("Save"), btn -> {
             Integer value = parseRange(beamDistanceBox.getValue(), 1, 100000);
-            if (value == null) statusMessage = "Beam distance must be 1–100000 blocks.";
+            if (value == null) statusMessage = "Beam distance must be 1–100000.";
             else {
                 cfg.maxDistance = value;
                 cfg.save();
-                statusMessage = "Beam distance set to " + value + " blocks.";
+                statusMessage = "Waypoint render distance saved.";
             }
-        }).bounds(cx + 45, y, 75, 20).build());
+        }).bounds(buttonX, y, buttonWidth, 20).build());
 
-        y += 30;
-        this.searchRadiusBox = new EditBox(this.font, cx - 100, y, 140, 20, Component.literal("Search radius"));
-        this.searchRadiusBox.setValue(String.valueOf(cfg.searchRadiusBlocks));
-        this.addRenderableWidget(this.searchRadiusBox);
-        this.addRenderableWidget(Button.builder(Component.literal("Save"), btn -> {
+        y += 48;
+        searchRadiusBox = new EditBox(this.font, leftX, y, fieldWidth, 20, Component.literal("Search radius"));
+        searchRadiusBox.setValue(String.valueOf(cfg.searchRadiusBlocks));
+        addRenderableWidget(searchRadiusBox);
+        addRenderableWidget(Button.builder(Component.literal("Save"), btn -> {
             Integer value = parseRange(searchRadiusBox.getValue(), 1, 100000);
-            if (value == null) statusMessage = "Search radius must be 1–100000 blocks.";
+            if (value == null) statusMessage = "Search radius must be 1–100000.";
             else {
                 cfg.searchRadiusBlocks = value;
                 cfg.save();
                 EndCityFinder.forceRefresh();
-                statusMessage = "Search radius set to " + value + " blocks.";
+                statusMessage = "Search radius saved; scan restarted.";
             }
-        }).bounds(cx + 45, y, 75, 20).build());
+        }).bounds(buttonX, y, buttonWidth, 20).build());
 
-        y += 30;
-        this.addRenderableWidget(Button.builder(
-                Component.literal("Mod: " + (cfg.enabled ? "ON" : "OFF")),
-                btn -> {
-                    cfg.enabled = !cfg.enabled;
-                    cfg.save();
-                    EndCityFinder.forceRefresh();
-                    btn.setMessage(Component.literal("Mod: " + (cfg.enabled ? "ON" : "OFF")));
-                }).bounds(cx - 100, y, 98, 20).build());
+        y += 44;
+        int half = (columnWidth - 4) / 2;
+        addToggle("Mod", cfg.enabled, leftX, y, half, value -> {
+            cfg.enabled = value;
+            EndCityFinder.forceRefresh();
+            statusMessage = "Mod " + onOff(value) + ".";
+        });
+        addToggle("Beams", cfg.showBeams, leftX + half + 4, y, half, value -> {
+            cfg.showBeams = value;
+            statusMessage = "Beams " + onOff(value) + ".";
+        });
 
-        this.addRenderableWidget(Button.builder(
-                Component.literal("Beams: " + (cfg.showBeams ? "ON" : "OFF")),
-                btn -> {
-                    cfg.showBeams = !cfg.showBeams;
-                    cfg.save();
-                    btn.setMessage(Component.literal("Beams: " + (cfg.showBeams ? "ON" : "OFF")));
-                }).bounds(cx + 2, y, 98, 20).build());
+        y += 26;
+        addToggle("Icons", cfg.showIcons, leftX, y, half, value -> {
+            cfg.showIcons = value;
+            statusMessage = "Waypoint icons " + onOff(value) + ".";
+        });
+        addToggle("Fade", cfg.distanceFade, leftX + half + 4, y, half, value -> {
+            cfg.distanceFade = value;
+            statusMessage = "Distance fade " + onOff(value) + ".";
+        });
 
-        y += 24;
-        this.addRenderableWidget(Button.builder(
-                Component.literal("Icons: " + (cfg.showIcons ? "ON" : "OFF")),
-                btn -> {
-                    cfg.showIcons = !cfg.showIcons;
-                    cfg.save();
-                    btn.setMessage(Component.literal("Icons: " + (cfg.showIcons ? "ON" : "OFF")));
-                }).bounds(cx - 100, y, 98, 20).build());
-
-        this.addRenderableWidget(Button.builder(
-                Component.literal("Fade: " + (cfg.distanceFade ? "ON" : "OFF")),
-                btn -> {
-                    cfg.distanceFade = !cfg.distanceFade;
-                    cfg.save();
-                    btn.setMessage(Component.literal("Fade: " + (cfg.distanceFade ? "ON" : "OFF")));
-                }).bounds(cx + 2, y, 98, 20).build());
-
-        y += 28;
-        this.addRenderableWidget(Button.builder(
-                Component.literal("Ships Only: " + (cfg.onlyShips ? "ON" : "OFF")),
+        y += 26;
+        addRenderableWidget(Button.builder(
+                Component.literal("Ships only: " + onOff(cfg.onlyShips)),
                 btn -> {
                     cfg.onlyShips = !cfg.onlyShips;
                     cfg.save();
                     EndCityFinder.forceRefresh();
-                    btn.setMessage(Component.literal("Ships Only: " + (cfg.onlyShips ? "ON" : "OFF")));
-                    statusMessage = cfg.onlyShips
-                            ? "Showing only cities containing an Elytra ship."
-                            : "Showing all valid End Cities.";
-                }).bounds(cx - 100, y, 200, 20).build());
+                    btn.setMessage(Component.literal("Ships only: " + onOff(cfg.onlyShips)));
+                    statusMessage = cfg.onlyShips ? "Showing cities with Elytra ships." : "Showing all End Cities.";
+                }).bounds(leftX, y, columnWidth, 20).build());
 
-        y += 28;
-        this.addRenderableWidget(Button.builder(Component.literal("Rescan Now"), btn -> {
+        y += 30;
+        addRenderableWidget(Button.builder(Component.literal("Rescan from here"), btn -> {
             EndCityFinder.forceRefresh();
             statusMessage = "Scan restarted from your current position.";
-        }).bounds(cx - 100, y, 98, 20).build());
+        }).bounds(leftX, y, half, 20).build());
 
-        this.addRenderableWidget(Button.builder(Component.literal("Mark Nearest"), btn -> {
+        addRenderableWidget(Button.builder(Component.literal("Mark nearest"), btn -> {
             if (!LicenseManager.isLicensed()) {
                 statusMessage = "A valid online license is required.";
                 return;
             }
             EndCityFinder.CityWaypoint nearest = EndCityFinder.getNearest(Minecraft.getInstance());
-            if (nearest != null) {
-                cfg.markChecked(nearest.chunkX(), nearest.chunkZ());
-                EndCityFinder.removeWaypoint(nearest.chunkX(), nearest.chunkZ());
-                statusMessage = "Marked (" + nearest.blockX() + ", " + nearest.blockZ()
-                        + ") as checked. Scan progress preserved.";
-            } else statusMessage = "No active waypoints to check.";
-        }).bounds(cx + 2, y, 98, 20).build());
+            if (nearest == null) {
+                statusMessage = "No active waypoints to mark.";
+                return;
+            }
+            cfg.markChecked(nearest.chunkX(), nearest.chunkZ());
+            EndCityFinder.removeWaypoint(nearest.chunkX(), nearest.chunkZ());
+            statusMessage = "Nearest waypoint marked as checked.";
+        }).bounds(leftX + half + 4, y, half, 20).build());
 
-        y += 24;
-        this.addRenderableWidget(Button.builder(
-                Component.literal("Reset Checked Cities (" + cfg.getCheckedForCurrentWorld().size() + ")"),
+        y += 26;
+        addRenderableWidget(Button.builder(
+                Component.literal("Reset checked (" + cfg.getCheckedForCurrentWorld().size() + ")"),
                 btn -> {
                     cfg.clearCheckedForCurrentWorld();
                     EndCityFinder.forceRefresh();
-                    btn.setMessage(Component.literal("Reset Checked Cities (0)"));
-                    statusMessage = "Cleared all checked cities for this server.";
-                }).bounds(cx - 100, y, 200, 20).build());
+                    btn.setMessage(Component.literal("Reset checked (0)"));
+                    statusMessage = "Checked-city list cleared for this world.";
+                }).bounds(leftX, y, columnWidth, 20).build());
 
-        y += 28;
-        this.licenseRowY = y;
-        this.licenseBox = new EditBox(this.font, cx - 100, y, 165, 20, Component.literal("License Key"));
-        this.licenseBox.setMaxLength(512);
-        this.licenseBox.setValue(LicenseManager.getStoredKey());
-        this.addRenderableWidget(this.licenseBox);
+        // Right column: live scan status and license controls.
+        addRenderableWidget(Button.builder(Component.literal("Activate license"), btn -> {
+            statusMessage = LicenseManager.activate(licenseBox.getValue().trim());
+        }).bounds(rightX, 182, columnWidth, 20).build());
 
-        this.addRenderableWidget(Button.builder(Component.literal("Activate"), btn -> {
-            String key = licenseBox.getValue().trim();
-            statusMessage = LicenseManager.activate(key);
-        }).bounds(cx + 70, y, 70, 20).build());
+        licenseBox = new EditBox(this.font, rightX, 154, columnWidth, 20, Component.literal("License key"));
+        licenseBox.setMaxLength(512);
+        licenseBox.setValue(LicenseManager.getStoredKey());
+        addRenderableWidget(licenseBox);
 
-        y += 48;
-        this.addRenderableWidget(Button.builder(Component.literal("Done"), btn -> this.onClose())
-                .bounds(cx - 50, y, 100, 20).build());
+        licenseStatusY = 210;
+
+        addRenderableWidget(Button.builder(Component.literal("Done"), btn -> onClose())
+                .bounds(this.width / 2 - 50, this.height - 30, 100, 20).build());
+    }
+
+    private void addToggle(String name, boolean initial, int x, int y, int width,
+                           java.util.function.Consumer<Boolean> action) {
+        addRenderableWidget(Button.builder(
+                Component.literal(name + ": " + onOff(initial)),
+                btn -> {
+                    boolean next = !btn.getMessage().getString().endsWith("ON");
+                    action.accept(next);
+                    btn.setMessage(Component.literal(name + ": " + onOff(next)));
+                }).bounds(x, y, width, 20).build());
+    }
+
+    private static String onOff(boolean value) {
+        return value ? "ON" : "OFF";
     }
 
     private static Integer parseRange(String raw, int min, int max) {
@@ -181,18 +194,27 @@ public class ElytraMenuScreen extends Screen {
 
     @Override
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
-        graphics.fill(0, 0, this.width, this.height, 0xC0101010);
+        graphics.fill(0, 0, this.width, this.height, 0xE010121A);
         super.render(graphics, mouseX, mouseY, partialTick);
-        graphics.drawCenteredString(this.font, this.title, this.width / 2, 18, 0xFFFFFFFF);
-        graphics.drawString(this.font, "World Seed", this.width / 2 - 100, 28, 0xFFFFFFFF);
-        graphics.drawString(this.font, "Beam Distance (blocks)", this.width / 2 - 100, 58, 0xFFFFFFFF);
-        graphics.drawString(this.font, "Search Radius (blocks)", this.width / 2 - 100, 88, 0xFFFFFFFF);
-        graphics.drawString(this.font, "License Key", this.width / 2 - 100, licenseRowY - 12, 0xFFFFFFFF);
-        graphics.drawString(this.font, LicenseManager.getStatus(),
-                this.width / 2 - 100, licenseRowY + 24, 0xFFCCCCCC);
+
+        graphics.drawCenteredString(this.font, this.title, this.width / 2, 14, 0xFFFFFFFF);
+        graphics.drawString(this.font, "SCAN SETTINGS", leftX, 36, 0xFF83CFFF);
+        graphics.drawString(this.font, "LICENSE & STATUS", rightX, 36, 0xFF83CFFF);
+
+        graphics.drawString(this.font, "World seed", leftX, 42, 0xFFBBBBBB);
+        graphics.drawString(this.font, "Beam distance", leftX, 90, 0xFFBBBBBB);
+        graphics.drawString(this.font, "Search radius", leftX, 138, 0xFFBBBBBB);
+
+        graphics.drawString(this.font, "Live scan", rightX, 58, 0xFFFFFFFF);
+        graphics.drawString(this.font, EndCityFinder.getScanStatus(), rightX, 74, 0xFFCCCCCC);
+        graphics.drawString(this.font, "License key", rightX, 140, 0xFFBBBBBB);
+        graphics.drawString(this.font, LicenseManager.getStatus(), rightX, licenseStatusY, 0xFFCCCCCC);
+
         if (!statusMessage.isEmpty()) {
-            graphics.drawCenteredString(this.font, statusMessage, this.width / 2, this.height - 24,
-                    statusMessage.startsWith("License active") ? 0xFF55FF55 : 0xFFFF7777);
+            int color = statusMessage.contains("error") || statusMessage.contains("required")
+                    ? 0xFFFF7777 : 0xFF88E0A0;
+            graphics.drawCenteredString(this.font, statusMessage, this.width / 2,
+                    Math.max(18, this.height - 48), color);
         }
     }
 }
