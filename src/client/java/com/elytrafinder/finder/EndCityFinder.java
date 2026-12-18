@@ -4,8 +4,10 @@ import com.elytrafinder.config.ElytraConfig;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
+import net.minecraft.core.HolderLookup;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.data.registries.VanillaRegistries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.ChunkPos;
@@ -368,17 +370,22 @@ public final class EndCityFinder {
         }
 
         try {
+            // ClientLevel does not expose the complete worldgen registries.
+            // Use Minecraft's built-in vanilla registry lookup for the End's
+            // biome, noise settings, and noise parameters.
+            HolderLookup.Provider vanillaWorldgen = VanillaRegistries.createLookup();
+
             TheEndBiomeSource biomeSource = TheEndBiomeSource.create(
-                    registries.lookupOrThrow(Registries.BIOME)
+                    vanillaWorldgen.lookupOrThrow(Registries.BIOME)
             );
 
-            Holder<NoiseGeneratorSettings> settings = registries
+            Holder<NoiseGeneratorSettings> settings = vanillaWorldgen
                     .lookupOrThrow(Registries.NOISE_SETTINGS)
                     .getOrThrow(NoiseGeneratorSettings.END);
 
             RandomState randomState = RandomState.create(
                     settings.value(),
-                    registries.lookupOrThrow(Registries.NOISE),
+                    vanillaWorldgen.lookupOrThrow(Registries.NOISE),
                     seed
             );
 
