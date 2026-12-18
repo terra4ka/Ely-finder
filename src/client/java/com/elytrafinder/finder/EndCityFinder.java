@@ -55,8 +55,8 @@ public final class EndCityFinder {
     public record CityWaypoint(int chunkX, int chunkZ, int blockX, int blockY, int blockZ) {}
 
     private static final int MAX_SEARCH_BLOCKS = 100_000;
-    private static final int MAX_CANDIDATES_PER_TICK = 128;
-    private static final long TICK_BUDGET_NANOS = 4_000_000L;
+    private static final int MAX_CANDIDATES_PER_TICK = 64;
+    private static final long TICK_BUDGET_NANOS = 2_500_000L;
 
     private static final ResourceKey<Structure> END_CITY_KEY = ResourceKey.create(
             Registries.STRUCTURE,
@@ -90,6 +90,15 @@ public final class EndCityFinder {
     private static int scanTotalRegions;
     private static String scanError = "";
     private static int loadedChunkScanTicker;
+    private static int lastLoadedScanChunkX = Integer.MIN_VALUE;
+    private static int lastLoadedScanChunkZ = Integer.MIN_VALUE;
+    private static int lastLoadedScanRenderDistance = -1;
+    private static int lastLoadedScanRadius = -1;
+    private static boolean lastLoadedScanShipsOnly;
+    private static CityWaypoint cachedNearest;
+    private static double cachedNearestX;
+    private static double cachedNearestZ;
+    private static boolean nearestDirty = true;
 
     private record EndCityWorldgen(
             long seed,
@@ -159,9 +168,22 @@ public final class EndCityFinder {
         }
 
         Structure structure = getEndCityStructure(mc.level.registryAccess());
-        if (structure != null && ++loadedChunkScanTicker >= 10) {
+        if (structure != null && ++loadedChunkScanTicker >= 20) {
             loadedChunkScanTicker = 0;
-            addLoadedCityStarts(mc, structure, cfg.searchRadiusBlocks);
+            int chunkX = mc.player.chunkPosition().x;
+            int chunkZ = mc.player.chunkPosition().z;
+            int renderDistance = mc.options.renderDistance().get();
+            if (chunkX != lastLoadedScanChunkX || chunkZ != lastLoadedScanChunkZ
+                    || renderDistance != lastLoadedScanRenderDistance
+                    || cfg.searchRadiusBlocks != lastLoadedScanRadius
+                    || cfg.onlyShips != lastLoadedScanShipsOnly) {
+                addLoadedCityStarts(mc, structure, cfg.searchRadiusBlocks);
+                lastLoadedScanChunkX = chunkX;
+                lastLoadedScanChunkZ = chunkZ;
+                lastLoadedScanRenderDistance = renderDistance;
+                lastLoadedScanRadius = cfg.searchRadiusBlocks;
+                lastLoadedScanShipsOnly = cfg.onlyShips;
+            }
         }
 
         Long seed = cfg.getSeedForCurrentWorld();
@@ -211,8 +233,10 @@ public final class EndCityFinder {
 
         // ClientLevel has no server-side StructureManager. Instead, inspect only chunks
         // already present in the client cache; getChunkNow never requests or generates a chunk.
+        int chunkRadiusSquared = chunkRadius * chunkRadius;
         for (int dx = -chunkRadius; dx <= chunkRadius; dx++) {
             for (int dz = -chunkRadius; dz <= chunkRadius; dz++) {
+                if (dx * dx + dz * dz > chunkRadiusSquared) continue;
                 LevelChunk chunk = mc.level.getChunkSource().getChunkNow(centerChunkX + dx, centerChunkZ + dz);
                 if (chunk == null) continue;
 
@@ -607,12 +631,14 @@ public final class EndCityFinder {
         long key = ChunkPos.asLong(chunkX, chunkZ);
         CACHED_WAYPOINTS.removeIf(wp -> wp.chunkX() == chunkX && wp.chunkZ() == chunkZ);
         KNOWN_START_CHUNKS.add(key);
+        nearestDirty = true;
     }
 
     private static void addWaypoint(int chunkX, int chunkZ, int blockX, int blockY, int blockZ) {
         long key = ChunkPos.asLong(chunkX, chunkZ);
         if (!KNOWN_START_CHUNKS.add(key)) return;
         CACHED_WAYPOINTS.add(new CityWaypoint(chunkX, chunkZ, blockX, blockY, blockZ));
+        nearestDirty = true;
     }
 
     private static void resetScan() {
@@ -625,6 +651,10 @@ public final class EndCityFinder {
         scannedRegions = 0;
         CACHED_WAYPOINTS.clear();
         KNOWN_START_CHUNKS.clear();
+        nearestDirty = true;
+        lastLoadedScanChunkX = Integer.MIN_VALUE;
+        lastLoadedScanChunkZ = Integer.MIN_VALUE;
+        loadedChunkScanTicker = 0;
     }
 
     private static int clamp(int value, int min, int max) {
@@ -635,12 +665,26 @@ public final class EndCityFinder {
         if (mc.player == null || CACHED_WAYPOINTS.isEmpty()) return null;
         double px = mc.player.getX();
         double pz = mc.player.getZ();
-        return CACHED_WAYPOINTS.stream()
-                .min(Comparator.comparingDouble(w -> {
-                    double dx = w.blockX() - px;
-                    double dz = w.blockZ() - pz;
-                    return dx * dx + dz * dz;
-                }))
-                .orElse(null);
+        if (!nearestDirty && cachedNearest != null
+                && Double.compare(px, cachedNearestX) == 0
+                && Double.compare(pz, cachedNearestZ) == 0) {
+            return cachedNearest;
+        }
+        CityWaypoint nearest = null;
+        double bestDistanceSquared = Double.MAX_VALUE;
+        for (CityWaypoint waypoint : CACHED_WAYPOINTS) {
+            double dx = waypoint.blockX() - px;
+            double dz = waypoint.blockZ() - pz;
+            double distanceSquared = dx * dx + dz * dz;
+            if (distanceSquared < bestDistanceSquared) {
+                bestDistanceSquared = distanceSquared;
+                nearest = waypoint;
+            }
+        }
+        cachedNearest = nearest;
+        cachedNearestX = px;
+        cachedNearestZ = pz;
+        nearestDirty = false;
+        return nearest;
     }
 }
