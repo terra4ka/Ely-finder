@@ -241,6 +241,7 @@ public final class EndCityFinder {
         if (xDistance * xDistance + zDistance * zDistance > radiusSquared) return;
 
         ChunkPos startChunk = start.getChunkPos();
+        if (ElytraConfig.get().isChecked(startChunk.x, startChunk.z)) return;
         addWaypoint(startChunk.x, startChunk.z, center.getX(), center.getY(), center.getZ());
     }
 
@@ -587,6 +588,17 @@ public final class EndCityFinder {
             cachedRegistryAccess = null;
             return null;
         }
+    }
+
+    /**
+     * Hide a checked city immediately without restarting or rewinding the scan.
+     * Keep its chunk key in KNOWN_START_CHUNKS so loaded-chunk discovery cannot
+     * put the same waypoint straight back into the HUD.
+     */
+    public static void removeWaypoint(int chunkX, int chunkZ) {
+        long key = ChunkPos.asLong(chunkX, chunkZ);
+        CACHED_WAYPOINTS.removeIf(wp -> wp.chunkX() == chunkX && wp.chunkZ() == chunkZ);
+        KNOWN_START_CHUNKS.add(key);
     }
 
     private static void addWaypoint(int chunkX, int chunkZ, int blockX, int blockY, int blockZ) {
