@@ -12,18 +12,26 @@ import java.time.format.DateTimeFormatter;
 import java.util.Base64;
 
 /**
- * Offline Ed25519 license verifier.
- * Only the public verification key is embedded in the client.
+ * Offline Ed25519 license verifier with periodic signature checks and
+ * wall-clock rollback detection. Offline client-side licensing cannot be
+ * made unpatchable; server time is required for strong expiry enforcement.
  */
 public final class LicenseManager {
     private static final String PUBLIC_KEY_DER =
             "MCowBQYDK2VwAyEAvV/+/MeT1wV1H/fDLkRcM0YpHVVlobnf7kMBGm7uHrY=";
-    private static final long CLOCK_SKEW_SECONDS = 300L;
-    private static final long CLOCK_CHECK_INTERVAL_MS = 60_000L;
+
+    private static final long CLOCK_SKEW_MS = 5L * 60L * 1000L;
+    private static final long SIGNATURE_RECHECK_MS = 60_000L;
+    private static final long PERSIST_INTERVAL_MS = 60_000L;
 
     private static String cachedToken;
-    private static long cachedAtMillis;
+    private static long lastSignatureCheckNanos;
+    private static long lastPersistNanos;
+    private static long lastWallClockMillis;
+    private static long monotonicAnchorNanos;
+    private static long trustedNowMillis;
     private static Result cachedResult;
+    private static boolean clockBlocked;
 
     private record Result(boolean valid, String message, long expiresAt) {}
 
@@ -42,56 +50,96 @@ public final class LicenseManager {
         return key == null ? "" : key;
     }
 
-    /**
-     * Verifies and saves a key. A failed key is not stored.
-     */
     public static synchronized String activate(String rawKey) {
         String token = rawKey == null ? "" : rawKey.trim();
-        Result result = verify(token, System.currentTimeMillis(), 0L);
+        long now = System.currentTimeMillis();
+        Result result = verifySignatureAndPayload(token, now);
         if (!result.valid()) {
-            invalidateCache();
+            invalidateRuntimeState();
             return result.message();
         }
 
         ElytraConfig cfg = ElytraConfig.get();
         cfg.licenseKey = token;
-        cfg.licenseLastSeenMillis = System.currentTimeMillis();
+        cfg.licenseLastSeenMillis = now;
         cfg.save();
-        invalidateCache();
-        return verifyAndCache(token, cfg.licenseLastSeenMillis, 0L).message();
+        initializeClock(now);
+        cachedToken = token;
+        cachedResult = result;
+        lastSignatureCheckNanos = System.nanoTime();
+        lastPersistNanos = lastSignatureCheckNanos;
+        return result.message();
     }
 
     private static synchronized Result check() {
         ElytraConfig cfg = ElytraConfig.get();
         String token = cfg.licenseKey == null ? "" : cfg.licenseKey.trim();
-        long now = System.currentTimeMillis();
-
         if (token.isEmpty()) {
-            cache(token, now, new Result(false, "License required — enter a key below.", 0L));
-            return cachedResult;
+            invalidateRuntimeState();
+            return new Result(false, "License required — enter a key below.", 0L);
         }
 
-        if (token.equals(cachedToken) && cachedResult != null
-                && now - cachedAtMillis < 1000L) {
-            return cachedResult;
+        long wallNow = System.currentTimeMillis();
+        long nanoNow = System.nanoTime();
+
+        if (!token.equals(cachedToken) || monotonicAnchorNanos == 0L) {
+            initializeClock(wallNow);
+            cachedToken = token;
+            cachedResult = null;
+            lastSignatureCheckNanos = 0L;
+            lastPersistNanos = nanoNow;
         }
 
-        Result result = verify(token, now, cfg.licenseLastSeenMillis);
-        if (result.valid() && now - cfg.licenseLastSeenMillis >= CLOCK_CHECK_INTERVAL_MS) {
-            cfg.licenseLastSeenMillis = now;
+        // Compare wall time with elapsed monotonic time. This catches clock
+        // rollback during this run, even if the clock is later moved forward.
+        long elapsedNanos = Math.max(0L, nanoNow - monotonicAnchorNanos);
+        long monotonicExpectedNow = trustedNowMillis + elapsedNanos / 1_000_000L;
+        if (wallNow + CLOCK_SKEW_MS < monotonicExpectedNow
+                || (cfg.licenseLastSeenMillis > 0L
+                    && wallNow + CLOCK_SKEW_MS < cfg.licenseLastSeenMillis)) {
+            clockBlocked = true;
+        }
+
+        if (clockBlocked) {
+            return new Result(false,
+                    "License blocked: system clock moved backwards. Correct your clock and reactivate the license.",
+                    0L);
+        }
+
+        long effectiveNow = Math.max(wallNow, monotonicExpectedNow);
+        if (effectiveNow < lastWallClockMillis - CLOCK_SKEW_MS) {
+            clockBlocked = true;
+            return new Result(false, "License blocked: system clock moved backwards.", 0L);
+        }
+        lastWallClockMillis = Math.max(lastWallClockMillis, effectiveNow);
+
+        // Re-verify the Ed25519 signature and signed payload every 60 seconds.
+        if (cachedResult == null
+                || nanoNow - lastSignatureCheckNanos >= SIGNATURE_RECHECK_MS * 1_000_000L) {
+            cachedResult = verifySignatureAndPayload(token, effectiveNow);
+            lastSignatureCheckNanos = nanoNow;
+        }
+
+        if (!cachedResult.valid()) return cachedResult;
+
+        // Expiry is checked on every call using monotonic-advanced time,
+        // not only when the signature is periodically rechecked.
+        if (effectiveNow / 1000L >= cachedResult.expiresAt()) {
+            return new Result(false, expiryMessage(cachedResult.expiresAt()), cachedResult.expiresAt());
+        }
+
+        if (nanoNow - lastPersistNanos >= PERSIST_INTERVAL_MS * 1_000_000L) {
+            cfg.licenseLastSeenMillis = effectiveNow;
             cfg.save();
+            lastPersistNanos = nanoNow;
+            trustedNowMillis = effectiveNow;
+            monotonicAnchorNanos = nanoNow;
         }
-        cache(token, now, result);
-        return result;
+
+        return cachedResult;
     }
 
-    private static Result verifyAndCache(String token, long now, long lastSeen) {
-        Result result = verify(token, now, lastSeen);
-        cache(token, now, result);
-        return result;
-    }
-
-    private static Result verify(String token, long nowMillis, long lastSeenMillis) {
+    private static Result verifySignatureAndPayload(String token, long nowMillis) {
         if (token == null || token.isBlank()) {
             return new Result(false, "License required — enter a key below.", 0L);
         }
@@ -135,38 +183,44 @@ public final class LicenseManager {
             }
 
             long nowSeconds = nowMillis / 1000L;
-            if (issuedAt > nowSeconds + CLOCK_SKEW_SECONDS) {
+            if (issuedAt > nowSeconds + CLOCK_SKEW_MS / 1000L) {
                 return new Result(false, "System clock is earlier than the key issue time.", 0L);
             }
-            if (lastSeenMillis > 0L
-                    && nowMillis + CLOCK_SKEW_SECONDS * 1000L < lastSeenMillis) {
-                return new Result(false, "System clock moved backwards. Correct your device clock.", 0L);
-            }
             if (nowSeconds >= expiresAt) {
-                String expiry = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
-                        .withZone(ZoneId.systemDefault())
-                        .format(Instant.ofEpochSecond(expiresAt));
-                return new Result(false, "License expired on " + expiry + ".", expiresAt);
+                return new Result(false, expiryMessage(expiresAt), expiresAt);
             }
 
-            String expiry = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
-                    .withZone(ZoneId.systemDefault())
-                    .format(Instant.ofEpochSecond(expiresAt));
-            return new Result(true, "License active until " + expiry + ".", expiresAt);
+            return new Result(true, "License active until " + formatExpiry(expiresAt) + ".", expiresAt);
         } catch (Exception exception) {
             return new Result(false, "Could not verify license key.", 0L);
         }
     }
 
-    private static void cache(String token, long now, Result result) {
-        cachedToken = token;
-        cachedAtMillis = now;
-        cachedResult = result;
+    private static String expiryMessage(long expiresAt) {
+        return "License expired on " + formatExpiry(expiresAt) + ".";
     }
 
-    private static void invalidateCache() {
+    private static String formatExpiry(long expiresAt) {
+        return DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
+                .withZone(ZoneId.systemDefault())
+                .format(Instant.ofEpochSecond(expiresAt));
+    }
+
+    private static void initializeClock(long nowMillis) {
+        trustedNowMillis = Math.max(nowMillis, ElytraConfig.get().licenseLastSeenMillis);
+        lastWallClockMillis = trustedNowMillis;
+        monotonicAnchorNanos = System.nanoTime();
+        clockBlocked = nowMillis + CLOCK_SKEW_MS < ElytraConfig.get().licenseLastSeenMillis;
+    }
+
+    private static void invalidateRuntimeState() {
         cachedToken = null;
-        cachedAtMillis = 0L;
         cachedResult = null;
+        lastSignatureCheckNanos = 0L;
+        lastPersistNanos = 0L;
+        lastWallClockMillis = 0L;
+        monotonicAnchorNanos = 0L;
+        trustedNowMillis = 0L;
+        clockBlocked = false;
     }
 }
