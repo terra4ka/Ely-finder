@@ -121,7 +121,14 @@ public class ElytraMenuScreen extends Screen {
 
         y += 28;
         this.addRenderableWidget(Button.builder(
-                Component.literal("Mark Nearest City Checked"),
+                Component.literal("Rescan Now"),
+                btn -> {
+                    EndCityFinder.forceRefresh();
+                    statusMessage = "Scan restarted from your current position.";
+                }).bounds(cx - 100, y, 98, 20).build());
+
+        this.addRenderableWidget(Button.builder(
+                Component.literal("Mark Nearest"),
                 btn -> {
                     EndCityFinder.CityWaypoint nearest = EndCityFinder.getNearest(Minecraft.getInstance());
                     if (nearest != null) {
@@ -131,7 +138,7 @@ public class ElytraMenuScreen extends Screen {
                     } else {
                         statusMessage = "No active waypoints to check.";
                     }
-                }).bounds(cx - 100, y, 200, 20).build());
+                }).bounds(cx + 2, y, 98, 20).build());
 
         y += 24;
         this.addRenderableWidget(Button.builder(
