@@ -2,6 +2,7 @@ package com.elytrafinder.render;
 
 import com.elytrafinder.config.ElytraConfig;
 import com.elytrafinder.finder.EndCityFinder;
+import com.elytrafinder.license.LicenseManager;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.minecraft.client.Camera;
@@ -15,6 +16,7 @@ import org.joml.Matrix4f;
 public class BeamRenderer {
 
     public static void renderBeams(PoseStack poseStack, MultiBufferSource buffers, Camera camera) {
+        if (!LicenseManager.isLicensed()) return;
         ElytraConfig cfg = ElytraConfig.get();
         if (!cfg.enabled || !cfg.showBeams) return;
 
