@@ -121,6 +121,19 @@ public class ElytraMenuScreen extends Screen {
 
         y += 28;
         this.addRenderableWidget(Button.builder(
+                Component.literal("Ships Only: " + (cfg.onlyShips ? "ON" : "OFF")),
+                btn -> {
+                    cfg.onlyShips = !cfg.onlyShips;
+                    cfg.save();
+                    EndCityFinder.forceRefresh();
+                    btn.setMessage(Component.literal("Ships Only: " + (cfg.onlyShips ? "ON" : "OFF")));
+                    statusMessage = cfg.onlyShips
+                            ? "Showing only cities containing an Elytra ship."
+                            : "Showing all valid End Cities.";
+                }).bounds(cx - 100, y, 200, 20).build());
+
+        y += 28;
+        this.addRenderableWidget(Button.builder(
                 Component.literal("Rescan Now"),
                 btn -> {
                     EndCityFinder.forceRefresh();
