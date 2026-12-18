@@ -7,6 +7,9 @@
 -dontwarn **
 -ignorewarnings
 -useuniqueclassmembernames
+-overloadaggressively
+-dontusemixedcaseclassnames
+-renamesourcefileattribute SourceFile
 -repackageclasses 'ef'
 
 # Fabric reads this class name from fabric.mod.json.
