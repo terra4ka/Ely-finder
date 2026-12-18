@@ -1,226 +1,243 @@
 package com.elytrafinder.license;
 
 import com.elytrafinder.config.ElytraConfig;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
-import java.security.KeyFactory;
-import java.security.Signature;
-import java.security.spec.X509EncodedKeySpec;
+import java.security.MessageDigest;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
-import java.util.Base64;
+import java.util.HexFormat;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Offline Ed25519 license verifier with periodic signature checks and
- * wall-clock rollback detection. Offline client-side licensing cannot be
- * made unpatchable; server time is required for strong expiry enforcement.
+ * Online license client. The server is authoritative for activation, expiry,
+ * device binding and revocation. Licensed features fail closed when a check
+ * fails or the latest successful verification becomes stale.
  */
 public final class LicenseManager {
-    private static final String PUBLIC_KEY_DER =
-            "MCowBQYDK2VwAyEAvV/+/MeT1wV1H/fDLkRcM0YpHVVlobnf7kMBGm7uHrY=";
+    private static final String API_BASE = "https://elytrafinder-license.g7404601.workers.dev";
+    private static final long VERIFY_INTERVAL_NANOS = Duration.ofSeconds(60).toNanos();
+    private static final long REQUEST_TIMEOUT_SECONDS = 8L;
 
-    private static final long CLOCK_SKEW_MS = 5L * 60L * 1000L;
-    private static final long SIGNATURE_RECHECK_MS = 60_000L;
-    private static final long PERSIST_INTERVAL_MS = 60_000L;
+    private static final HttpClient HTTP = HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(5))
+            .followRedirects(HttpClient.Redirect.NEVER)
+            .build();
+    private static final ExecutorService NETWORK = Executors.newSingleThreadExecutor(r -> {
+        Thread thread = new Thread(r, "ElytraFinder-License");
+        thread.setDaemon(true);
+        return thread;
+    });
+    private static final AtomicBoolean REQUEST_IN_FLIGHT = new AtomicBoolean(false);
 
-    private static String cachedToken;
-    private static long lastSignatureCheckNanos;
-    private static long lastPersistNanos;
-    private static long lastWallClockMillis;
-    private static long monotonicAnchorNanos;
-    private static long trustedNowMillis;
-    private static Result cachedResult;
-    private static boolean clockBlocked;
-
-    private record Result(boolean valid, String message, long expiresAt) {}
+    private static volatile boolean licensed;
+    private static volatile String status = "Checking license with server...";
+    private static volatile long lastVerifiedNanos;
+    private static volatile long expiresAtSeconds;
+    private static volatile boolean activationRequested;
 
     private LicenseManager() {}
 
+    /** Call once per client tick. Network requests are always performed off-thread. */
+    public static void tick() {
+        String key = getStoredKey();
+        if (key.isBlank()) {
+            licensed = false;
+            status = "License required — enter a key below.";
+            lastVerifiedNanos = 0L;
+            return;
+        }
+
+        long now = System.nanoTime();
+        if (licensed && lastVerifiedNanos != 0L
+                && now - lastVerifiedNanos < VERIFY_INTERVAL_NANOS) {
+            return;
+        }
+
+        if (REQUEST_IN_FLIGHT.compareAndSet(false, true)) {
+            // No offline grace period: once the last successful check is stale,
+            // licensed features remain disabled until the server confirms again.
+            licensed = false;
+            status = "Verifying license online...";
+            NETWORK.execute(() -> {
+                try {
+                    verifyOnline(key);
+                } finally {
+                    REQUEST_IN_FLIGHT.set(false);
+                }
+            });
+        }
+    }
+
     public static boolean isLicensed() {
-        return check().valid();
+        if (!licensed) return false;
+        long verified = lastVerifiedNanos;
+        if (verified == 0L || System.nanoTime() - verified >= VERIFY_INTERVAL_NANOS) {
+            licensed = false;
+            return false;
+        }
+        return true;
     }
 
     public static String getStatus() {
-        return check().message();
+        return status;
     }
 
     public static String getStoredKey() {
         String key = ElytraConfig.get().licenseKey;
-        return key == null ? "" : key;
+        return key == null ? "" : key.trim();
     }
 
-    public static synchronized String activate(String rawKey) {
-        String token = rawKey == null ? "" : rawKey.trim();
-        long now = System.currentTimeMillis();
-        Result result = verifySignatureAndPayload(token, now);
-        if (!result.valid()) {
-            invalidateRuntimeState();
-            return result.message();
+    /** Starts online activation; the UI reads getStatus() for the result. */
+    public static String activate(String rawKey) {
+        String key = rawKey == null ? "" : rawKey.trim();
+        if (key.isBlank()) {
+            licensed = false;
+            status = "Enter a license key.";
+            return status;
+        }
+        if (!REQUEST_IN_FLIGHT.compareAndSet(false, true)) {
+            return "A license request is already running.";
         }
 
-        ElytraConfig cfg = ElytraConfig.get();
-        cfg.licenseKey = token;
-        cfg.licenseLastSeenMillis = now;
-        cfg.save();
-        initializeClock(now);
-        cachedToken = token;
-        cachedResult = result;
-        lastSignatureCheckNanos = System.nanoTime();
-        lastPersistNanos = lastSignatureCheckNanos;
-        return result.message();
+        licensed = false;
+        lastVerifiedNanos = 0L;
+        activationRequested = true;
+        status = "Contacting license server...";
+        NETWORK.execute(() -> {
+            try {
+                JsonObject body = new JsonObject();
+                body.addProperty("key", key);
+                body.addProperty("deviceId", getDeviceId());
+                JsonObject response = post("/activate", body);
+                acceptServerResponse(response, key, "Activation");
+            } catch (Exception exception) {
+                reject("Activation failed: license server unavailable.");
+            } finally {
+                activationRequested = false;
+                REQUEST_IN_FLIGHT.set(false);
+            }
+        });
+        return "Activation request sent. Waiting for server...";
     }
 
-    private static synchronized Result check() {
-        ElytraConfig cfg = ElytraConfig.get();
-        String token = cfg.licenseKey == null ? "" : cfg.licenseKey.trim();
-        if (token.isEmpty()) {
-            invalidateRuntimeState();
-            return new Result(false, "License required — enter a key below.", 0L);
-        }
-
-        long wallNow = System.currentTimeMillis();
-        long nanoNow = System.nanoTime();
-
-        if (!token.equals(cachedToken) || monotonicAnchorNanos == 0L) {
-            initializeClock(wallNow);
-            cachedToken = token;
-            cachedResult = null;
-            lastSignatureCheckNanos = 0L;
-            lastPersistNanos = nanoNow;
-        }
-
-        // Compare wall time with elapsed monotonic time. This catches clock
-        // rollback during this run, even if the clock is later moved forward.
-        long elapsedNanos = Math.max(0L, nanoNow - monotonicAnchorNanos);
-        long monotonicExpectedNow = trustedNowMillis + elapsedNanos / 1_000_000L;
-        if (wallNow + CLOCK_SKEW_MS < monotonicExpectedNow
-                || (cfg.licenseLastSeenMillis > 0L
-                    && wallNow + CLOCK_SKEW_MS < cfg.licenseLastSeenMillis)) {
-            clockBlocked = true;
-        }
-
-        if (clockBlocked) {
-            return new Result(false,
-                    "License blocked: system clock moved backwards. Correct your clock and reactivate the license.",
-                    0L);
-        }
-
-        long effectiveNow = Math.max(wallNow, monotonicExpectedNow);
-        if (effectiveNow < lastWallClockMillis - CLOCK_SKEW_MS) {
-            clockBlocked = true;
-            return new Result(false, "License blocked: system clock moved backwards.", 0L);
-        }
-        lastWallClockMillis = Math.max(lastWallClockMillis, effectiveNow);
-
-        // Re-verify the Ed25519 signature and signed payload every 60 seconds.
-        if (cachedResult == null
-                || nanoNow - lastSignatureCheckNanos >= SIGNATURE_RECHECK_MS * 1_000_000L) {
-            cachedResult = verifySignatureAndPayload(token, effectiveNow);
-            lastSignatureCheckNanos = nanoNow;
-        }
-
-        if (!cachedResult.valid()) return cachedResult;
-
-        // Expiry is checked on every call using monotonic-advanced time,
-        // not only when the signature is periodically rechecked.
-        if (effectiveNow / 1000L >= cachedResult.expiresAt()) {
-            return new Result(false, expiryMessage(cachedResult.expiresAt()), cachedResult.expiresAt());
-        }
-
-        if (nanoNow - lastPersistNanos >= PERSIST_INTERVAL_MS * 1_000_000L) {
-            cfg.licenseLastSeenMillis = effectiveNow;
-            cfg.save();
-            lastPersistNanos = nanoNow;
-            trustedNowMillis = effectiveNow;
-            monotonicAnchorNanos = nanoNow;
-        }
-
-        return cachedResult;
-    }
-
-    private static Result verifySignatureAndPayload(String token, long nowMillis) {
-        if (token == null || token.isBlank()) {
-            return new Result(false, "License required — enter a key below.", 0L);
-        }
-
+    private static void verifyOnline(String key) {
         try {
-            String[] pieces = token.split("\\.", -1);
-            if (pieces.length != 3 || !"EF1".equals(pieces[0])) {
-                return new Result(false, "Invalid license format.", 0L);
-            }
-
-            Base64.Decoder decoder = Base64.getUrlDecoder();
-            byte[] payloadBytes = decoder.decode(pieces[1]);
-            byte[] signatureBytes = decoder.decode(pieces[2]);
-            String payload = new String(payloadBytes, StandardCharsets.UTF_8);
-
-            byte[] publicKeyBytes = Base64.getDecoder().decode(PUBLIC_KEY_DER);
-            var publicKey = KeyFactory.getInstance("Ed25519")
-                    .generatePublic(new X509EncodedKeySpec(publicKeyBytes));
-            Signature verifier = Signature.getInstance("Ed25519");
-            verifier.initVerify(publicKey);
-            verifier.update(payloadBytes);
-            if (!verifier.verify(signatureBytes)) {
-                return new Result(false, "License signature is not valid.", 0L);
-            }
-
-            String[] fields = payload.split("\\|", -1);
-            if (fields.length != 5 || !"ELYTRAFINDER".equals(fields[0])
-                    || !"1".equals(fields[1])) {
-                return new Result(false, "License is for a different product or version.", 0L);
-            }
-
-            long issuedAt = Long.parseLong(fields[2]);
-            long expiresAt = Long.parseLong(fields[3]);
-            if (fields[4].length() < 16 || fields[4].length() > 64) {
-                return new Result(false, "License ID is malformed.", 0L);
-            }
-
-            long duration = expiresAt - issuedAt;
-            if (duration != 86_400L && duration != 604_800L && duration != 2_592_000L) {
-                return new Result(false, "Unsupported license duration.", 0L);
-            }
-
-            long nowSeconds = nowMillis / 1000L;
-            if (issuedAt > nowSeconds + CLOCK_SKEW_MS / 1000L) {
-                return new Result(false, "System clock is earlier than the key issue time.", 0L);
-            }
-            if (nowSeconds >= expiresAt) {
-                return new Result(false, expiryMessage(expiresAt), expiresAt);
-            }
-
-            return new Result(true, "License active until " + formatExpiry(expiresAt) + ".", expiresAt);
+            JsonObject body = new JsonObject();
+            body.addProperty("key", key);
+            body.addProperty("deviceId", getDeviceId());
+            JsonObject response = post("/verify", body);
+            acceptServerResponse(response, key, "License");
         } catch (Exception exception) {
-            return new Result(false, "Could not verify license key.", 0L);
+            reject("License check failed: server unreachable. Licensed features are disabled.");
         }
     }
 
-    private static String expiryMessage(long expiresAt) {
-        return "License expired on " + formatExpiry(expiresAt) + ".";
+    private static JsonObject post(String path, JsonObject body) throws Exception {
+        HttpRequest request = HttpRequest.newBuilder()
+                .uri(URI.create(API_BASE + path))
+                .timeout(Duration.ofSeconds(REQUEST_TIMEOUT_SECONDS))
+                .header("Content-Type", "application/json")
+                .header("Accept", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(body.toString(), StandardCharsets.UTF_8))
+                .build();
+
+        HttpResponse<String> response = HTTP.send(
+                request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        if (response.statusCode() < 200 || response.statusCode() >= 300) {
+            throw new IllegalStateException("License server returned HTTP " + response.statusCode());
+        }
+        return JsonParser.parseString(response.body()).getAsJsonObject();
+    }
+
+    private static void acceptServerResponse(JsonObject response, String key, String label) {
+        boolean accepted = readBoolean(response, "valid")
+                || readBoolean(response, "ok")
+                || readBoolean(response, "success");
+        if (!accepted) {
+            String message = response.has("error") && !response.get("error").isJsonNull()
+                    ? response.get("error").getAsString()
+                    : response.has("message") && !response.get("message").isJsonNull()
+                    ? response.get("message").getAsString()
+                    : "License was rejected by the server.";
+            reject(message);
+            return;
+        }
+
+        long expiry = readLong(response, "expiresAt");
+        if (expiry <= 0L) expiry = readLong(response, "expires_at");
+        if (expiry <= 0L) {
+            reject("Server response did not include a valid expiration time.");
+            return;
+        }
+
+        ElytraConfig cfg = ElytraConfig.get();
+        cfg.licenseKey = key;
+        cfg.save();
+
+        expiresAtSeconds = expiry;
+        lastVerifiedNanos = System.nanoTime();
+        licensed = Instant.now().getEpochSecond() < expiry;
+        status = licensed
+                ? label + " active until " + formatExpiry(expiry) + "."
+                : "License expired on " + formatExpiry(expiry) + ".";
+        if (!licensed) lastVerifiedNanos = 0L;
+    }
+
+    private static boolean readBoolean(JsonObject json, String name) {
+        return json.has(name) && !json.get(name).isJsonNull()
+                && json.get(name).isJsonPrimitive()
+                && json.get(name).getAsJsonPrimitive().isBoolean()
+                && json.get(name).getAsBoolean();
+    }
+
+    private static long readLong(JsonObject json, String name) {
+        try {
+            if (json.has(name) && !json.get(name).isJsonNull()) {
+                return json.get(name).getAsLong();
+            }
+        } catch (RuntimeException ignored) {}
+        return 0L;
+    }
+
+    private static void reject(String message) {
+        licensed = false;
+        lastVerifiedNanos = 0L;
+        expiresAtSeconds = 0L;
+        status = message == null || message.isBlank()
+                ? "License rejected by server."
+                : message;
+    }
+
+    private static String getDeviceId() {
+        try {
+            String fingerprint = String.join("|",
+                    System.getProperty("os.name", ""),
+                    System.getProperty("os.arch", ""),
+                    System.getProperty("user.home", ""),
+                    System.getProperty("user.name", ""),
+                    Integer.toString(Runtime.getRuntime().availableProcessors()));
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(fingerprint.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(digest);
+        } catch (Exception exception) {
+            throw new IllegalStateException("Could not create device identifier.", exception);
+        }
     }
 
     private static String formatExpiry(long expiresAt) {
         return DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
                 .withZone(ZoneId.systemDefault())
                 .format(Instant.ofEpochSecond(expiresAt));
-    }
-
-    private static void initializeClock(long nowMillis) {
-        trustedNowMillis = Math.max(nowMillis, ElytraConfig.get().licenseLastSeenMillis);
-        lastWallClockMillis = trustedNowMillis;
-        monotonicAnchorNanos = System.nanoTime();
-        clockBlocked = nowMillis + CLOCK_SKEW_MS < ElytraConfig.get().licenseLastSeenMillis;
-    }
-
-    private static void invalidateRuntimeState() {
-        cachedToken = null;
-        cachedResult = null;
-        lastSignatureCheckNanos = 0L;
-        lastPersistNanos = 0L;
-        lastWallClockMillis = 0L;
-        monotonicAnchorNanos = 0L;
-        trustedNowMillis = 0L;
-        clockBlocked = false;
     }
 }
