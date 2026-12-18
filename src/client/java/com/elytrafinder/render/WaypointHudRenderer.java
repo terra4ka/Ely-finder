@@ -53,9 +53,9 @@ public class WaypointHudRenderer {
             double dx = wp.blockX() - camPos.x;
             double dy = wp.blockY() - camPos.y;
             double dz = wp.blockZ() - camPos.z;
-            double dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
-
-            if (dist > cfg.maxDistance) continue;
+            double distanceSquared = dx * dx + dy * dy + dz * dz;
+            if (distanceSquared > (double) cfg.maxDistance * cfg.maxDistance) continue;
+            double dist = Math.sqrt(distanceSquared);
 
             double forwardDepth = dx * forward.x() + dy * forward.y() + dz * forward.z();
             if (forwardDepth <= 0.0) continue;
