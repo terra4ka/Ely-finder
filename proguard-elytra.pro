@@ -29,3 +29,9 @@
 }
 
 -adaptresourcefilecontents fabric.mod.json
+
+# Screen lifecycle methods override Minecraft's Screen methods. Keep their names
+# even if ProGuard cannot resolve Minecraft's intermediary library signatures.
+-keepclassmembers class com.elytrafinder.ui.ElytraMenuScreen {
+    <methods>;
+}
