@@ -28,6 +28,8 @@ import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.levelgen.structure.placement.RandomSpreadStructurePlacement;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -55,6 +57,7 @@ public final class EndCityFinder {
 
     private static EndCityWorldgen cachedWorldgen;
     private static RegistryAccess cachedRegistryAccess;
+    private static LevelStorageSource.LevelStorageAccess templateStorageAccess;
 
     private static boolean scanInitialized;
     private static long scanSeed;
@@ -245,7 +248,7 @@ public final class EndCityFinder {
 
         cachedWorldgen = getWorldgen(mc, seed);
         if (cachedWorldgen == null) {
-            scanError = "Could not initialize End world generation";
+            if (scanError.isEmpty()) scanError = "Could not initialize End world generation";
             scanComplete = true;
             return;
         }
@@ -386,18 +389,22 @@ public final class EndCityFinder {
                     .getOrThrow(END_CITY_KEY);
             Structure structure = structureHolder.value();
 
-            StructureTemplateManager templateManager;
-            try (LevelStorageSource.LevelStorageAccess templateStorage =
-                         LevelStorageSource.createDefault(
-                                 FabricLoader.getInstance().getConfigDir().resolve("elytrafinder-template-cache")
-                         ).createAccess("templates")) {
-                templateManager = new StructureTemplateManager(
-                        mc.getResourceManager(),
-                        templateStorage,
-                        DataFixers.getDataFixer(),
-                        registries.lookupOrThrow(Registries.BLOCK)
-                );
+            // Keep this session open: StructureTemplateManager uses it when
+            // resolving generated structure templates after construction.
+            if (templateStorageAccess == null) {
+                Path cacheDirectory = FabricLoader.getInstance().getConfigDir()
+                        .resolve("elytrafinder-template-cache");
+                Files.createDirectories(cacheDirectory);
+                templateStorageAccess = LevelStorageSource.createDefault(cacheDirectory)
+                        .createAccess("templates");
             }
+
+            StructureTemplateManager templateManager = new StructureTemplateManager(
+                    mc.getResourceManager(),
+                    templateStorageAccess,
+                    DataFixers.getDataFixer(),
+                    registries.lookupOrThrow(Registries.BLOCK)
+            );
 
             StructureSet structureSet = registries
                     .lookupOrThrow(Registries.STRUCTURE_SET)
@@ -419,7 +426,8 @@ public final class EndCityFinder {
             );
             return cachedWorldgen;
         } catch (Exception exception) {
-            scanError = "Worldgen setup failed: " + exception.getClass().getSimpleName();
+            scanError = "Worldgen setup failed: " + exception.getClass().getSimpleName()
+                    + (exception.getMessage() == null ? "" : " (" + exception.getMessage() + ")");
             cachedWorldgen = null;
             cachedRegistryAccess = null;
             return null;
