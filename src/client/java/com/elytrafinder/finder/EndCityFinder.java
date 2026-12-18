@@ -391,7 +391,11 @@ public final class EndCityFinder {
 
             NoiseBasedChunkGenerator generator = new NoiseBasedChunkGenerator(biomeSource, settings);
 
-            Holder<Structure> structureHolder = registries
+            // Structure definitions are vanilla worldgen data and are not
+            // guaranteed to be present in ClientLevel.registryAccess().
+            // Read the End City definition from the same vanilla bootstrap
+            // that supplied the biome and noise registries above.
+            Holder<Structure> structureHolder = vanillaWorldgen
                     .lookupOrThrow(Registries.STRUCTURE)
                     .getOrThrow(END_CITY_KEY);
             Structure structure = structureHolder.value();
@@ -413,7 +417,7 @@ public final class EndCityFinder {
                     registries.lookupOrThrow(Registries.BLOCK)
             );
 
-            StructureSet structureSet = registries
+            StructureSet structureSet = vanillaWorldgen
                     .lookupOrThrow(Registries.STRUCTURE_SET)
                     .getOrThrow(END_CITIES_SET_KEY)
                     .value();
