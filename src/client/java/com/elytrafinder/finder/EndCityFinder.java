@@ -3,6 +3,7 @@ package com.elytrafinder.finder;
 import com.elytrafinder.config.ElytraConfig;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.QuartPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.RegistryAccess;
@@ -19,7 +20,10 @@ import net.minecraft.world.level.biome.TheEndBiomeSource;
 import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
 import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
 import net.minecraft.world.level.levelgen.RandomState;
+import net.minecraft.world.level.levelgen.LegacyRandomSource;
+import net.minecraft.world.level.levelgen.WorldgenRandom;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
+import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.structure.Structure;
 import net.minecraft.world.level.levelgen.structure.StructureSet;
@@ -338,34 +342,62 @@ public final class EndCityFinder {
     }
 
     /**
-     * Ask the vanilla End City structure for its valid generation point.
-     * This runs EndCityStructure's terrain-height and biome checks without
-     * assembling NBT template pieces, which are unnecessary for locating it.
+     * Reproduces Minecraft 1.21.11 EndCityStructure.findGenerationPoint()
+     * and Structure.findValidGenerationPoint() directly. This avoids client
+     * registry tag binding and structure-template dependencies.
      */
     private static BlockPos findValidCityStart(EndCityWorldgen worldgen, ChunkPos chunkPos) {
-        // EndCityStructure's vanilla placement decision is made in
-        // findValidGenerationPoint(): it checks the rotated 5x5 terrain heights
-        // and the biome at the proposed start position. Calling generate()
-        // additionally assembles NBT template pieces, which a client does not
-        // need just to locate the city and may not have in its resource manager.
-        Structure.GenerationContext context = new Structure.GenerationContext(
-                worldgen.registries(),
-                worldgen.generator(),
-                worldgen.biomeSource(),
-                worldgen.randomState(),
-                null,
-                worldgen.seed(),
-                chunkPos,
-                worldgen.heightAccessor(),
-                biome -> biome.unwrapKey()
-                        .map(key -> key.equals(Biomes.END_HIGHLANDS)
-                                || key.equals(Biomes.END_MIDLANDS))
-                        .orElse(false)
-        );
+        // Same random initialization as Structure.GenerationContext.makeRandom().
+        WorldgenRandom random = new WorldgenRandom(new LegacyRandomSource(0L));
+        random.setLargeFeatureSeed(worldgen.seed(), chunkPos.x, chunkPos.z);
+        Rotation rotation = Rotation.getRandom(random);
 
-        return worldgen.structure().findValidGenerationPoint(context)
-                .map(Structure.GenerationStub::position)
-                .orElse(null);
+        // Exact orientation offsets from Structure.getLowestYIn5by5BoxOffset7Blocks().
+        int offsetX = 5;
+        int offsetZ = 5;
+        if (rotation == Rotation.CLOCKWISE_90) {
+            offsetX = -5;
+        } else if (rotation == Rotation.CLOCKWISE_180) {
+            offsetX = -5;
+            offsetZ = -5;
+        } else if (rotation == Rotation.COUNTERCLOCKWISE_90) {
+            offsetZ = -5;
+        }
+
+        int blockX = chunkPos.getBlockX(7);
+        int blockZ = chunkPos.getBlockZ(7);
+
+        // Same four-corner WORLD_SURFACE_WG minimum used by Structure.getLowestY().
+        int h1 = worldgen.generator().getFirstOccupiedHeight(
+                blockX, blockZ, Heightmap.Types.WORLD_SURFACE_WG,
+                worldgen.heightAccessor(), worldgen.randomState());
+        int h2 = worldgen.generator().getFirstOccupiedHeight(
+                blockX, blockZ + offsetZ, Heightmap.Types.WORLD_SURFACE_WG,
+                worldgen.heightAccessor(), worldgen.randomState());
+        int h3 = worldgen.generator().getFirstOccupiedHeight(
+                blockX + offsetX, blockZ, Heightmap.Types.WORLD_SURFACE_WG,
+                worldgen.heightAccessor(), worldgen.randomState());
+        int h4 = worldgen.generator().getFirstOccupiedHeight(
+                blockX + offsetX, blockZ + offsetZ, Heightmap.Types.WORLD_SURFACE_WG,
+                worldgen.heightAccessor(), worldgen.randomState());
+        int lowestY = Math.min(Math.min(h1, h2), Math.min(h3, h4));
+
+        // EndCityStructure.findGenerationPoint() rejects start positions below Y=60.
+        if (lowestY < 60) return null;
+
+        BlockPos startPos = new BlockPos(blockX, lowestY, blockZ);
+        Holder<Biome> biome = worldgen.biomeSource().getNoiseBiome(
+                QuartPos.fromBlock(startPos.getX()),
+                QuartPos.fromBlock(startPos.getY()),
+                QuartPos.fromBlock(startPos.getZ()),
+                worldgen.randomState().sampler());
+
+        // The vanilla has_structure/end_city biome tag is exactly these two keys.
+        boolean validBiome = biome.unwrapKey()
+                .map(key -> key.equals(Biomes.END_HIGHLANDS)
+                        || key.equals(Biomes.END_MIDLANDS))
+                .orElse(false);
+        return validBiome ? startPos : null;
     }
 
     private static EndCityWorldgen getWorldgen(Minecraft mc, long seed) {
