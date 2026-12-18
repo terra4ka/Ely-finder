@@ -26,7 +26,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 public final class LicenseManager {
     private static final String API_BASE = "https://elytrafinder-license.g7404601.workers.dev";
-    private static final long VERIFY_INTERVAL_NANOS = Duration.ofSeconds(60).toNanos();
+    private static final long VERIFY_INTERVAL_NANOS = Duration.ofSeconds(15).toNanos();
     private static final long REQUEST_TIMEOUT_SECONDS = 8L;
 
     private static final HttpClient HTTP = HttpClient.newBuilder()
