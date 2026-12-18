@@ -146,8 +146,9 @@ public class ElytraMenuScreen extends Screen {
                     EndCityFinder.CityWaypoint nearest = EndCityFinder.getNearest(Minecraft.getInstance());
                     if (nearest != null) {
                         cfg.markChecked(nearest.chunkX(), nearest.chunkZ());
-                        EndCityFinder.forceRefresh();
-                        statusMessage = "Marked (" + nearest.blockX() + ", " + nearest.blockZ() + ") as checked.";
+                        EndCityFinder.removeWaypoint(nearest.chunkX(), nearest.chunkZ());
+                        statusMessage = "Marked (" + nearest.blockX() + ", " + nearest.blockZ()
+                                + ") as checked. Scan progress preserved.";
                     } else {
                         statusMessage = "No active waypoints to check.";
                     }
