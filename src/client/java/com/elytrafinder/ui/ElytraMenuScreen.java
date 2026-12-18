@@ -15,6 +15,7 @@ public class ElytraMenuScreen extends Screen {
     private EditBox beamDistanceBox;
     private EditBox searchRadiusBox;
     private EditBox licenseBox;
+    private int licenseRowY;
     private String statusMessage = "";
 
     public ElytraMenuScreen() {
@@ -167,6 +168,7 @@ public class ElytraMenuScreen extends Screen {
                 }).bounds(cx - 100, y, 200, 20).build());
 
         y += 28;
+        this.licenseRowY = y;
         this.licenseBox = new EditBox(
                 this.font, cx - 100, y, 165, 20, Component.literal("License Key")
         );
@@ -180,7 +182,7 @@ public class ElytraMenuScreen extends Screen {
                     statusMessage = LicenseManager.activate(licenseBox.getValue());
                 }).bounds(cx + 70, y, 70, 20).build());
 
-        y += 30;
+        y += 48;
         this.addRenderableWidget(Button.builder(
                 Component.literal("Done"),
                 btn -> this.onClose()
@@ -204,9 +206,9 @@ public class ElytraMenuScreen extends Screen {
         graphics.drawString(this.font, "World Seed", this.width / 2 - 100, 28, 0xFFFFFFFF);
         graphics.drawString(this.font, "Beam Distance (blocks)", this.width / 2 - 100, 58, 0xFFFFFFFF);
         graphics.drawString(this.font, "Search Radius (blocks)", this.width / 2 - 100, 88, 0xFFFFFFFF);
-        graphics.drawString(this.font, "License Key", this.width / 2 - 100, this.height - 82, 0xFFFFFFFF);
+        graphics.drawString(this.font, "License Key", this.width / 2 - 100, licenseRowY - 12, 0xFFFFFFFF);
         graphics.drawString(this.font, LicenseManager.getStatus(),
-                this.width / 2 - 100, this.height - 50, 0xFFCCCCCC);
+                this.width / 2 - 100, licenseRowY + 24, 0xFFCCCCCC);
         if (!statusMessage.isEmpty()) {
             graphics.drawCenteredString(this.font, statusMessage, this.width / 2, this.height - 24,
                     statusMessage.startsWith("License active") ? 0xFF55FF55 : 0xFFFF7777);
