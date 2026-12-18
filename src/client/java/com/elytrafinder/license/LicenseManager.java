@@ -43,8 +43,7 @@ public final class LicenseManager {
     private static volatile boolean licensed;
     private static volatile String status = "Checking license with server...";
     private static volatile long lastVerifiedNanos;
-    private static volatile long expiresAtSeconds;
-    private static volatile boolean activationRequested;
+    private static volatile long nextAttemptNanos;
 
     private LicenseManager() {}
 
@@ -59,6 +58,7 @@ public final class LicenseManager {
         }
 
         long now = System.nanoTime();
+        if (now < nextAttemptNanos) return;
         if (licensed && lastVerifiedNanos != 0L
                 && now - lastVerifiedNanos < VERIFY_INTERVAL_NANOS) {
             return;
@@ -124,7 +124,6 @@ public final class LicenseManager {
             } catch (Exception exception) {
                 reject("Activation failed: license server unavailable.");
             } finally {
-                activationRequested = false;
                 REQUEST_IN_FLIGHT.set(false);
             }
         });
@@ -185,8 +184,8 @@ public final class LicenseManager {
         cfg.licenseKey = key;
         cfg.save();
 
-        expiresAtSeconds = expiry;
         lastVerifiedNanos = System.nanoTime();
+        nextAttemptNanos = lastVerifiedNanos + VERIFY_INTERVAL_NANOS;
         licensed = Instant.now().getEpochSecond() < expiry;
         status = licensed
                 ? label + " active until " + formatExpiry(expiry) + "."
@@ -213,7 +212,7 @@ public final class LicenseManager {
     private static void reject(String message) {
         licensed = false;
         lastVerifiedNanos = 0L;
-        expiresAtSeconds = 0L;
+        nextAttemptNanos = System.nanoTime() + VERIFY_INTERVAL_NANOS;
         status = message == null || message.isBlank()
                 ? "License rejected by server."
                 : message;
