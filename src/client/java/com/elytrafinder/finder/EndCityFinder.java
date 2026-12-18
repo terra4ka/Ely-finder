@@ -274,12 +274,10 @@ public final class EndCityFinder {
             int regionX = Math.floorDiv(scanCenterChunkX, spacing) + offset[0];
             int regionZ = Math.floorDiv(scanCenterChunkZ, spacing) + offset[1];
 
-            // Vanilla expects REGION coordinates here, not chunk coordinates.
-            // Multiplying by spacing before this call shifts the candidate into a
-            // completely different region and produces incorrect waypoints.
-            // getPotentialStructureChunk takes SOURCE CHUNK coordinates and
-            // internally divides them by spacing. Pass the region origin in
-            // chunk coordinates so each ring offset addresses a distinct region.
+            // Vanilla's getPotentialStructureChunk() takes source CHUNK
+            // coordinates and internally floor-divides by spacing. Multiply
+            // each region coordinate by spacing so every ring offset checks
+            // a distinct placement region.
             ChunkPos candidate = cachedWorldgen.placement()
                     .getPotentialStructureChunk(scanSeed, regionX * spacing, regionZ * spacing);
 
@@ -334,9 +332,9 @@ public final class EndCityFinder {
     }
 
     /**
-     * Use vanilla's full structure generation path. This validates the End City
-     * terrain rules and assembles its real template pieces instead of treating
-     * every biome/height-eligible candidate as a city.
+     * Ask the vanilla End City structure for its valid generation point.
+     * This runs EndCityStructure's terrain-height and biome checks without
+     * assembling NBT template pieces, which are unnecessary for locating it.
      */
     private static BlockPos findValidCityStart(EndCityWorldgen worldgen, ChunkPos chunkPos) {
         // EndCityStructure's vanilla placement decision is made in
