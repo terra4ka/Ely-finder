@@ -5,11 +5,16 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
 import java.net.URI;
+import java.net.ConnectException;
+import java.net.UnknownHostException;
 import java.net.http.HttpClient;
+import java.net.http.HttpTimeoutException;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import javax.net.ssl.SSLException;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
@@ -122,7 +127,7 @@ public final class LicenseManager {
                 JsonObject response = post("/activate", body);
                 acceptServerResponse(response, key, "Activation");
             } catch (Exception exception) {
-                reject("Activation failed: license server unavailable.");
+                reject(describeFailure("Activation", exception));
             } finally {
                 REQUEST_IN_FLIGHT.set(false);
             }
@@ -138,8 +143,42 @@ public final class LicenseManager {
             JsonObject response = post("/verify", body);
             acceptServerResponse(response, key, "License");
         } catch (Exception exception) {
-            reject("License check failed: server unreachable. Licensed features are disabled.");
+            reject(describeFailure("License check", exception));
         }
+    }
+
+    /**
+     * Reports a useful, non-sensitive failure category. Never include request bodies,
+     * license keys, device identifiers, or arbitrary server response text here.
+     */
+    private static String describeFailure(String operation, Exception exception) {
+        Throwable cause = exception;
+        while (cause.getCause() != null && cause.getCause() != cause) {
+            cause = cause.getCause();
+        }
+
+        String type = cause.getClass().getSimpleName();
+        if (cause instanceof UnknownHostException) {
+            return operation + " failed: DNS lookup failed. Check your internet/DNS connection.";
+        }
+        if (cause instanceof HttpTimeoutException) {
+            return operation + " failed: request timed out. The license API did not respond in time.";
+        }
+        if (cause instanceof ConnectException) {
+            return operation + " failed: connection refused or unavailable.";
+        }
+        if (cause instanceof SSLException) {
+            return operation + " failed: secure connection (TLS) error.";
+        }
+        if (cause instanceof IOException) {
+            return operation + " failed: network I/O error (" + type + ").";
+        }
+        if (exception instanceof IllegalStateException
+                && exception.getMessage() != null
+                && exception.getMessage().matches("License server returned HTTP [0-9]{3}")) {
+            return operation + " failed: " + exception.getMessage() + ".";
+        }
+        return operation + " failed: " + type + ". Check the connection and try again.";
     }
 
     private static JsonObject post(String path, JsonObject body) throws Exception {
